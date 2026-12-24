@@ -63,6 +63,7 @@ end)
 
 local MISC = { Fullbright = false, InfStamina = false, FOV = 120 }
 local staminaThread
+local infSavedDefaults
 local MIN_FOV, MAX_FOV = 30, 120
 local FOVValue, FOV_Active = 120, true
 
@@ -104,6 +105,28 @@ Lighting.ChildAdded:Connect(function()
         if MISC.Fullbright then applyFullbright() end
     end)
 end)
+
+function getSprintModule()
+    return getgenv().SprintModule or getgenv()._SharedSprintMod
+end
+
+function saveSprintDefault(k)
+    local m = getSprintModule()
+    if m and getgenv().SprintDefaults[k] == nil then
+        getgenv().SprintDefaults[k] = m[k]
+    end
+end
+
+task.spawn(function()
+    pcall(function() getgenv()._SharedSprintMod = require(ReplicatedStorage.Systems.Character.Game.Sprinting) end)
+    pcall(function() getgenv()._SharedMouseMod  = require(ReplicatedStorage.Systems.Player.Miscellaneous.GetPlayerMousePosition) end)
+end)
+getgenv().SprintDefaults = getgenv().SprintDefaults or {}
+getgenv().StaminaStats = getgenv().StaminaStats or { MaxStamina=100, MinStamina=0, StaminaGain=20, StaminaLoss=10, SprintSpeed=26 }
+getgenv().StaminaToggles = getgenv().StaminaToggles or { MaxStamina=false, MinStamina=false, StaminaGain=false, StaminaLoss=false, SprintSpeed=false }
+getgenv().InfEnabled = false
+getgenv().SM_Enabled = false
+getgenv().SM_Threshold = 10
 
 function applyInfStamina()
     pcall(function()
@@ -147,11 +170,35 @@ end
 
 function setInfStamina(on)
     MISC.InfStamina = on
+    getgenv().InfEnabled = on
+    local m = getSprintModule()
     if on then
+        if m and not infSavedDefaults then
+            infSavedDefaults = {
+                StaminaLoss = m.StaminaLoss,
+                StaminaGain = m.StaminaGain,
+                MaxStamina = m.MaxStamina,
+                StaminaLossDisabled = m.StaminaLossDisabled,
+                StaminaCap = m.StaminaCap,
+                Stamina = m.Stamina,
+            }
+        end
+        saveSprintDefault("StaminaLoss")
         applyInfStamina()
         startInfStamina()
     else
         stopInfStamina()
+        if m and infSavedDefaults then
+            pcall(function()
+                m.StaminaLoss = infSavedDefaults.StaminaLoss
+                m.StaminaGain = infSavedDefaults.StaminaGain
+                m.MaxStamina = infSavedDefaults.MaxStamina
+                m.StaminaLossDisabled = infSavedDefaults.StaminaLossDisabled
+                if infSavedDefaults.StaminaCap ~= nil then m.StaminaCap = infSavedDefaults.StaminaCap end
+                if infSavedDefaults.Stamina ~= nil then m.Stamina = infSavedDefaults.Stamina end
+            end)
+            infSavedDefaults = nil
+        end
     end
 end
 LocalPlayer.CharacterAdded:Connect(function()
@@ -161,6 +208,97 @@ LocalPlayer.CharacterAdded:Connect(function()
             if not staminaThread then startInfStamina() end
         end
     end)
+end)
+
+-- Stamina extra features setup
+local keepDirSpeedConn
+local noStaminaPenaltyConn
+local disableDirMovConn
+local disableDirMovRehookConn
+
+local function getStaminaValues()
+    local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+    local a = pg and pg:FindFirstChild("TemporaryUI")
+        and pg.TemporaryUI:FindFirstChild("PlayerInfo")
+        and pg.TemporaryUI.PlayerInfo:FindFirstChild("Bars")
+        and pg.TemporaryUI.PlayerInfo.Bars:FindFirstChild("Stamina")
+        and pg.TemporaryUI.PlayerInfo.Bars.Stamina:FindFirstChild("Amount")
+    if not a then return nil end
+    local m, v = a.Text:match("(%d+)%s*/%s*(%d+)")
+    return tonumber(m), tonumber(v)
+end
+
+local function triggerUnsprint()
+    local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+    local btn = pg and pg:FindFirstChild("MainUI") and pg.MainUI:FindFirstChild("SprintingButton", true)
+    if btn then
+        if firesignal then
+            pcall(firesignal, btn.MouseButton1Up)
+        else
+            local ok = pcall(function() btn.MouseButton1Up:Fire() end)
+            if not ok then pcall(function() btn:Activate() end) end
+        end
+    end
+    local char = LocalPlayer and LocalPlayer.Character
+    local sm = char and char:FindFirstChild("SpeedMultipliers")
+    local sp = sm and sm:FindFirstChild("Sprinting")
+    if sp and sp:IsA("ValueBase") and sp.Value > 0 then
+        pcall(function() sp.Value = 0 end)
+    end
+end
+
+local smUnsprinted = false
+task.spawn(function()
+    while true do
+        task.wait(0.15)
+        if getgenv().SM_Enabled then
+            local cur = getStaminaValues()
+            if cur then
+                local thr = getgenv().SM_Threshold or 10
+                if cur <= thr and not smUnsprinted then
+                    smUnsprinted = true
+                    triggerUnsprint()
+                elseif cur > thr + 5 then
+                    smUnsprinted = false
+                end
+            end
+        else
+            smUnsprinted = false
+        end
+    end
+end)
+
+local function removeMoveLockAttach()
+    local sm = workspace:FindFirstChild("SpeedMultipliers", true)
+    if sm then
+        if disableDirMovConn then disableDirMovConn:Disconnect() end
+        disableDirMovConn = sm.ChildAdded:Connect(function(c)
+            if c.Name == "DirectionalMovement" and getgenv()._disableDirMovementEnabled then
+                c:Destroy()
+            end
+        end)
+        local dm = sm:FindFirstChild("DirectionalMovement")
+        if dm then dm:Destroy() end
+    end
+end
+
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        local st, ss = getgenv().StaminaToggles, getgenv().StaminaStats
+        local m = getSprintModule()
+        if m and st and ss then
+            if st.MaxStamina then m.MaxStamina = ss.MaxStamina end
+            if st.MinStamina then m.MinStamina = ss.MinStamina end
+            if st.StaminaGain then m.StaminaGain = ss.StaminaGain end
+            if st.SprintSpeed then m.SprintSpeed = ss.SprintSpeed end
+            if getgenv().InfEnabled then
+                m.StaminaLoss = 0
+            elseif st.StaminaLoss then
+                m.StaminaLoss = ss.StaminaLoss
+            end
+        end
+    end
 end)
 
 function applyFOV()
@@ -550,6 +688,9 @@ function hideVisual(killer)
         pcall(function()
             entry.part.Transparency = 1
             entry.sb.Transparency = 1
+            entry.visRot = nil
+            entry.lastKillerLook = nil
+            entry.lastTiltTime = nil
         end)
     end
 end
@@ -591,8 +732,34 @@ function NS_makeHitboxAndCheck(killerModel)
 
             if Settings.ShowHitboxVisual then
                 local vis = getOrCreateVisual(killerModel, size)
+                local now = tick()
+                local dt = now - (vis.lastTiltTime or now)
+                if dt <= 0.001 or dt > 0.25 then dt = 1 / 60 end
+
+                local look = ckr.CFrame.LookVector
+                local turnRate = 0
+                if vis.lastKillerLook then
+                    local dot = math.clamp(vis.lastKillerLook:Dot(look), -1, 1)
+                    local ang = math.acos(dot)
+                    turnRate = ang / dt
+                end
+                vis.lastKillerLook = look
+                vis.lastTiltTime = now
+
+                if not vis.visRot then
+                    vis.visRot = boxCF.Rotation
+                else
+                    -- Tilt speed scales with how fast the killer is turning
+                    local followSpeed = 2 + turnRate * 12
+                    local alpha = math.clamp(1 - math.exp(-dt * followSpeed), 0.04, 0.92)
+                    vis.visRot = vis.visRot:Lerp(boxCF.Rotation, alpha)
+                end
+
+                local center = ckr.Position + vis.visRot.LookVector * (length * 0.5)
+                local visualCF = CFrame.new(center) * vis.visRot
+
                 vis.part.Size = size
-                vis.part.CFrame = boxCF
+                vis.part.CFrame = visualCF
                 vis.part.Color = playerInBox
                     and Color3.fromRGB(40,255,80)
                     or  Color3.fromRGB(255,40,40)
@@ -2241,9 +2408,9 @@ function SetupShootAimHelper()
 end
 
 -- ============================================================
--- ROSE UI (Updated — W/H 780x480, ripple, staggered tabs, sections, search, notifications)
+-- ROSE UI (Updated v3 — 840x520, side, header, hover border, run wrapper)
 -- ============================================================
-local W, H = 780, 480
+local W, H = 840, 520
 local CENTER = UDim2.fromScale(0.5, 0.5)
 local THEMES = {}
 local function theme(name, accent, row, deep, bg)
@@ -2262,7 +2429,7 @@ local effects, busy, fit = true, true, 1
 local panel, panelScale, stroke, rose, roseScale, tabList, popup
 local panelPos, roseDragged = CENTER, false
 local spins, controls, tabs, logs = {}, {}, {}, {}
-local consoleBox
+local consoleBox, header
 
 local painted, gradients = {}, {}
 local function make(class, props, parent)
@@ -2273,7 +2440,7 @@ local function make(class, props, parent)
 end
 
 local function round(o, r)
-    make("UICorner", {CornerRadius = UDim.new(0, r or 4)}, o)
+    make("UICorner", {CornerRadius = UDim.new(0, r or 8)}, o)
 end
 
 local function anim(o, time, goal, style, dir)
@@ -2324,7 +2491,7 @@ end
 
 local function label(parent, text, props)
     local l = make("TextLabel", {
-        BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 14,
+        BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 15,
         TextColor3 = WHITE, Text = text, TextXAlignment = Enum.TextXAlignment.Left,
     }, parent)
     for k, v in pairs(props) do l[k] = v end
@@ -2334,7 +2501,7 @@ end
 local function button(parent, text, size)
     local b = make("TextButton", {
         Size = size, BorderSizePixel = 0, AutoButtonColor = false,
-        Font = Enum.Font.GothamMedium, TextSize = 14, TextColor3 = WHITE, Text = text,
+        Font = Enum.Font.GothamMedium, TextSize = 15, TextColor3 = WHITE, Text = text,
     }, parent)
     round(b)
     paint(b, "BackgroundColor3", key("row"))
@@ -2411,11 +2578,10 @@ local gui = make("ScreenGui", {Name = "PlantsakenUI", ResetOnSpawn = false, ZInd
 local camera = workspace.CurrentCamera
 local function getFit()
     local v = camera.ViewportSize
-    return math.min(1, v.X * 0.9 / W, v.Y * 0.8 / H)
+    return math.min(1, v.X * 0.92 / W, v.Y * 0.82 / H)
 end
 fit = getFit()
 
--- Tap with ripple effect
 local function tap(b, fn)
     local start, scroll, last = nil, nil, 0
     local page = b:FindFirstAncestorOfClass("ScrollingFrame")
@@ -2428,9 +2594,7 @@ local function tap(b, fn)
             b.ClipsDescendants = true
             local ripple = make("Frame", {
                 AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(0, 0), BorderSizePixel = 0,
-                Position = UDim2.fromScale(
-                    (input.Position.X - b.AbsolutePosition.X) / b.AbsoluteSize.X,
-                    (input.Position.Y - b.AbsolutePosition.Y) / b.AbsoluteSize.Y),
+                Position = UDim2.fromScale((input.Position.X - b.AbsolutePosition.X) / b.AbsoluteSize.X, (input.Position.Y - b.AbsolutePosition.Y) / b.AbsoluteSize.Y),
                 BackgroundColor3 = WHITE, BackgroundTransparency = 0.75,
             }, b)
             round(ripple, 500)
@@ -2454,6 +2618,8 @@ end
 local function border(o)
     local st = make("UIStroke", {Thickness = 1.5, Transparency = 0.45, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, o)
     paint(st, "Color", key("accent"))
+    o.MouseEnter:Connect(function() anim(st, 0.2, {Transparency = 0, Thickness = 2}) end)
+    o.MouseLeave:Connect(function() anim(st, 0.25, {Transparency = 0.45, Thickness = 1.5}) end)
 end
 
 local function closeUI()
@@ -2472,7 +2638,6 @@ local function closeUI()
     local r = anim(roseScale, 0.4, {Scale = 1}, Enum.EasingStyle.Back)
     if r then r.Completed:Wait() end
     busy = false
-    logUi("Window closed")
 end
 
 local function openUI()
@@ -2489,7 +2654,6 @@ local function openUI()
     local t = anim(panelScale, 0.35, {Scale = fit}, Enum.EasingStyle.Back)
     if t then t.Completed:Wait() end
     busy = false
-    logUi("Window opened")
 end
 
 local function showTab(chosen)
@@ -2499,6 +2663,7 @@ local function showTab(chosen)
         anim(t.button, 0.25, {BackgroundColor3 = t.on and T.accent or T.row})
         anim(t.mark, 0.3, {Size = UDim2.new(0, 4, t.on and 0.7 or 0, 0)}, Enum.EasingStyle.Back)
     end
+    header.Text = "🌱 Plantsaken  /  " .. chosen.name
     chosen.page.Position = UDim2.fromOffset(186, 54)
     anim(chosen.page, 0.3, {Position = UDim2.fromOffset(150, 54)})
     if effects then
@@ -2512,11 +2677,10 @@ local function showTab(chosen)
             end
         end
     end
-    logUi("Tab: " .. chosen.name)
 end
 
-local function addTab(name)
-    local tab = {name = name, on = false, button = button(tabList, name, UDim2.new(1, -8, 0, 40))}
+local function addTab(emoji, name)
+    local tab = {name = name, on = false, button = button(tabList, emoji, UDim2.new(1, -8, 0, 40))}
     paint(tab.button, "BackgroundColor3", function() return tab.on and T.accent or T.row end)
     tab.mark = make("Frame", {
         AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0),
@@ -2524,19 +2688,12 @@ local function addTab(name)
     }, tab.button)
     round(tab.mark, 2)
     tab.page = scroller(panel, {Visible = false, Position = UDim2.fromOffset(150, 54), Size = UDim2.new(1, -156, 1, -60)})
+    tab.button.Text = emoji
+    tab.button.TextSize = 20
+    tab.button.TextXAlignment = Enum.TextXAlignment.Center
     table.insert(tabs, tab)
     tap(tab.button, function() showTab(tab) end)
     return tab.page
-end
-
--- New section style with gradient underline
-local function addSection(page, name)
-    local holder = make("Frame", {Size = UDim2.new(1, -16, 0, 30), BackgroundTransparency = 1}, page)
-    local title = label(holder, string.upper(name), {Size = UDim2.new(1, 0, 0, 22), Font = Enum.Font.GothamBold, TextSize = 15})
-    paint(title, "TextColor3", key("accent"))
-    local line = make("Frame", {Position = UDim2.new(0, 0, 1, -3), Size = UDim2.new(1, 0, 0, 2), BorderSizePixel = 0}, holder)
-    paint(line, "BackgroundColor3", key("accent"))
-    make("UIGradient", {Transparency = NumberSequence.new(0, 1)}, line)
 end
 
 local function toCode(data)
@@ -2551,6 +2708,26 @@ local function fromCode(code)
     local ok, data = pcall(HttpService.JSONDecode, HttpService, json)
     if ok and type(data) == "table" then return data end
     return nil
+end
+
+local function addSection(page, name)
+    local holder = make("Frame", {Size = UDim2.new(1, -16, 0, 30), BackgroundTransparency = 1}, page)
+    local title = label(holder, string.upper(name), {Size = UDim2.new(1, 0, 0, 22), Font = Enum.Font.GothamBold, TextSize = 15})
+    paint(title, "TextColor3", key("accent"))
+    local line = make("Frame", {Position = UDim2.new(0, 0, 1, -3), Size = UDim2.new(1, 0, 0, 2), BorderSizePixel = 0}, holder)
+    paint(line, "BackgroundColor3", key("accent"))
+    make("UIGradient", {Transparency = NumberSequence.new(0, 1)}, line)
+end
+
+local warnUser
+local function run(feature, callback, value)
+    task.spawn(function()
+        local ok, err = pcall(callback, value)
+        if not ok then
+            logUi(feature .. " stopped working: " .. tostring(err))
+            if warnUser then warnUser(feature .. " is not working. See Console.", 6) end
+        end
+    end)
 end
 
 local function addToggle(page, id, text, callback)
@@ -2569,10 +2746,9 @@ local function addToggle(page, id, text, callback)
     local function set(v)
         if type(v) ~= "boolean" or v == on then return end
         on = v
-        callback(on)
+        run(text, callback, on)
         anim(knob, 0.2, {Position = UDim2.fromOffset(on and 25 or 3, 3)})
         anim(slot, 0.2, {BackgroundColor3 = on and T.accent or T.deep})
-        logUi(text .. ": " .. (on and "on" or "off"))
     end
     tap(row, function() set(not on) end)
     controls[id] = {get = function() return on end, set = set}
@@ -2598,14 +2774,14 @@ local function addSlider(page, id, text, min, max, default, callback)
     paint(ring, "Color", key("accent"))
     local value = default
 
-    local function set(v)
+    local function set(v, dragging)
         if type(v) ~= "number" then return end
         value = math.clamp(math.floor(v + 0.5), min, max)
         local a = (value - min) / (max - min)
         anim(fill, 0.08, {Size = UDim2.fromScale(a, 1)})
         anim(grab, 0.08, {Position = UDim2.fromScale(a, 0.5)})
         title.Text = text .. ": " .. value
-        callback(value)
+        if not dragging then run(text, callback, value) end
     end
 
     local held = false
@@ -2617,13 +2793,13 @@ local function addSlider(page, id, text, min, max, default, callback)
         anim(dot.UICorner, 0.2, {CornerRadius = UDim.new(0, 15)})
         local startX, startValue = input.Position.X, value
         track(input, function(p)
-            set(startValue + (p.X - startX) / bar.AbsoluteSize.X * (max - min))
+            set(startValue + (p.X - startX) / bar.AbsoluteSize.X * (max - min), true)
         end, function()
             held = false
             page.ScrollingEnabled = true
+            run(text, callback, value)
             anim(dot, 0.2, {Size = UDim2.fromOffset(22, 22)})
             anim(dot.UICorner, 0.2, {CornerRadius = UDim.new(0, 11)})
-            logUi(text .. ": " .. value)
         end)
     end)
     controls[id] = {get = function() return value end, set = set}
@@ -2644,8 +2820,7 @@ local function addSelector(page, id, text, options, multi, callback)
     local function changed()
         local count = #get()
         caption.Text = text .. ": " .. (id == "theme" and (get()[1] or "Emerald") or count .. " selected")
-        callback(get())
-        logUi(text .. ": " .. (count > 0 and table.concat(get(), ", ") or "None"))
+        run(text, callback, get())
     end
     local function set(v)
         if type(v) ~= "table" then return end
@@ -2705,6 +2880,34 @@ local function addSelector(page, id, text, options, multi, callback)
     controls[id] = {get = get, set = set}
 end
 
+-- Executor check
+local function checkExecutor()
+    local exName, exVersion
+    local identify = identifyexecutor or getexecutorname
+    if identify then
+        local ok, a, b = pcall(identify)
+        if ok then exName, exVersion = a, b end
+    end
+    local features = {
+        getgenv = getgenv, hookfunction = hookfunction, hookmetamethod = hookmetamethod,
+        getrawmetatable = getrawmetatable, getconnections = getconnections,
+        firetouchinterest = firetouchinterest, writefile = writefile, readfile = readfile,
+        setclipboard = setclipboard, request = request or http_request,
+    }
+    local found, total, missing = 0, 0, {}
+    for fkey, value in pairs(features) do
+        total += 1
+        if value then found += 1 else table.insert(missing, fkey) end
+    end
+    table.sort(missing)
+    if not exName and found == 0 then return "No executor detected", nil, missing end
+    local percent = math.floor(found / total * 100)
+    local title = tostring(exName or "Unknown executor") .. " " .. tostring(exVersion or "")
+    return title .. " (" .. percent .. "% of checks)", percent, missing
+end
+
+local execSummary, execPercent, execMissing = checkExecutor()
+
 local espPage, staminaPage, autoBlockPage, survivalPage, aimbotPage, killerPage, backstabPage, configPage, consolePage
 
 local steps = {
@@ -2717,7 +2920,7 @@ local steps = {
         panelScale = make("UIScale", {Scale = 0.85 * fit}, panel)
         local bar = make("Frame", {Size = UDim2.new(1, 0, 0, 44), BorderSizePixel = 0}, panel)
         paint(bar, "BackgroundColor3", key("deep"))
-        label(bar, "🌱 Plantsaken", {Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -70, 1, 0), Font = Enum.Font.GothamBold, TextSize = 18})
+        header = label(bar, "🌱 Plantsaken", {Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -70, 1, 0), Font = Enum.Font.GothamBold, TextSize = 18})
         local close = button(bar, "×", UDim2.fromOffset(30, 30))
         close.Position = UDim2.new(1, -38, 0, 7)
         close.TextSize = 24
@@ -2741,16 +2944,19 @@ local steps = {
         end)
     end},
     {"tabs", function()
+        local side = make("Frame", {Position = UDim2.fromOffset(6, 52), Size = UDim2.new(0, 138, 1, -58), BorderSizePixel = 0}, panel)
+        round(side)
+        paint(side, "BackgroundColor3", key("deep"))
         tabList = scroller(panel, {Position = UDim2.fromOffset(8, 54), Size = UDim2.new(0, 134, 1, -60)})
-        espPage       = addTab("👁")
-        staminaPage   = addTab("⚡")
-        autoBlockPage = addTab("🛡")
-        survivalPage  = addTab("👤")
-        aimbotPage    = addTab("🔫")
-        killerPage    = addTab("🪓")
-        backstabPage  = addTab("🗡")
-        configPage    = addTab("🔧")
-        consolePage   = addTab("⚙️")
+        espPage       = addTab("👁", "ESP")
+        staminaPage   = addTab("⚡", "Stamina")
+        autoBlockPage = addTab("🛡", "Auto Block")
+        survivalPage  = addTab("👤", "Survival")
+        aimbotPage    = addTab("🔫", "Aimbot")
+        killerPage    = addTab("🪓", "Killer")
+        backstabPage  = addTab("🗡", "Backstab")
+        configPage    = addTab("🔧", "Config")
+        consolePage   = addTab("⚙️", "Console")
     end},
     {"esp controls", function()
         addSection(espPage, "Player ESP")
@@ -2785,7 +2991,75 @@ local steps = {
     end},
     {"stamina controls", function()
         addSection(staminaPage, "Stamina")
-        addToggle(staminaPage, "InfStamina", "Infinite Stamina", function(v) setInfStamina(v) end)
+        addToggle(staminaPage, "AutoUnsprint", "Auto Unsprint", function(v)
+            getgenv().SM_Enabled = v
+        end)
+        addSlider(staminaPage, "UnsprintThreshold", "Unsprint at Stamina", 1, 100, 10, function(v)
+            getgenv().SM_Threshold = v
+        end)
+        addToggle(staminaPage, "KeepDirSpeed", "Keep Directional Speed", function(v)
+            if keepDirSpeedConn then keepDirSpeedConn:Disconnect(); keepDirSpeedConn = nil end
+            if v then
+                keepDirSpeedConn = RunService.Heartbeat:Connect(function()
+                    local sm = workspace:FindFirstChild("SpeedMultipliers", true)
+                    local dm = sm and sm:FindFirstChild("DirectionalMovement")
+                    if dm and dm:IsA("NumberValue") then dm.Value = 1 end
+                end)
+            end
+        end)
+        addToggle(staminaPage, "RemoveMoveLock", "Remove Movement Lock", function(v)
+            getgenv()._disableDirMovementEnabled = v
+            if v then
+                removeMoveLockAttach()
+                if disableDirMovRehookConn then disableDirMovRehookConn:Disconnect() end
+                disableDirMovRehookConn = workspace.DescendantAdded:Connect(function(d)
+                    if d.Name == "SpeedMultipliers" and getgenv()._disableDirMovementEnabled then
+                        removeMoveLockAttach()
+                    end
+                end)
+            else
+                if disableDirMovConn then disableDirMovConn:Disconnect(); disableDirMovConn = nil end
+                if disableDirMovRehookConn then disableDirMovRehookConn:Disconnect(); disableDirMovRehookConn = nil end
+            end
+        end)
+        addToggle(staminaPage, "InfStamina", "Inf Stamina", function(v)
+            saveSprintDefault("StaminaLoss")
+            setInfStamina(v)
+        end)
+        addToggle(staminaPage, "NoStaminaPenalty", "No Stamina Cooldown", function(v)
+            getgenv().VX_NoStaminaPenalty = v
+            if v then
+                if noStaminaPenaltyConn then return end
+                noStaminaPenaltyConn = RunService.Heartbeat:Connect(function()
+                    if not getgenv().VX_NoStaminaPenalty then return end
+                    local c = LocalPlayer.Character; if not c then return end
+                    local m = getSprintModule()
+                    if m then m.timeUntilStaminaRecovers = 0 end
+                    if c:GetAttribute("StaminaPenaltyActive") then c:SetAttribute("StaminaPenaltyActive", nil) end
+                end)
+            elseif noStaminaPenaltyConn then
+                noStaminaPenaltyConn:Disconnect()
+                noStaminaPenaltyConn = nil
+            end
+        end)
+        addSection(staminaPage, "Custom Stats")
+        local function createStatInput(name, labelText, statKey, default)
+            addToggle(staminaPage, "Enable"..statKey, "Enable "..name, function(v)
+                if v then saveSprintDefault(statKey) end
+                getgenv().StaminaToggles[statKey] = v
+                local m = getSprintModule()
+                if not v and m and getgenv().SprintDefaults[statKey] ~= nil then
+                    m[statKey] = getgenv().SprintDefaults[statKey]
+                end
+            end)
+            addSlider(staminaPage, statKey.."Value", labelText, 0, 300, default, function(v)
+                getgenv().StaminaStats[statKey] = v
+            end)
+        end
+        createStatInput("Max Stamina", "Max Stamina Value", "MaxStamina", 100)
+        createStatInput("Min Stamina", "Min Stamina Value", "MinStamina", 0)
+        createStatInput("Stamina Gain", "Stamina Gain Value", "StaminaGain", 20)
+        createStatInput("Stamina Loss", "Stamina Loss Value", "StaminaLoss", 10)
     end},
     {"auto block controls", function()
         addSection(autoBlockPage, "Auto Block")
@@ -2896,10 +3170,11 @@ local steps = {
             if c[1] then applyTheme(c[1]) end
         end)
         controls.theme.set({"Emerald"})
-        addSection(configPage, "Performance")
         addToggle(configPage, "noEffects", "Disable effects and animations", function(on) setEffects(not on) end)
         addSection(configPage, "Debug")
         addToggle(configPage, "DebugLog", "Debug Log", function(v) CONFIG.DEBUG = v end)
+        addSection(configPage, "Executor")
+        label(make("Frame", {Size = UDim2.new(1, -16, 0, 34), BackgroundTransparency = 1}, configPage), execSummary, {Size = UDim2.fromScale(1, 1), TextWrapped = true})
         addSection(configPage, "Config code")
         local save = button(configPage, "Save config (make code)", UDim2.new(1, -16, 0, 40))
         local code = make("TextBox", {Size = UDim2.new(1, -16, 0, 90), BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = WHITE, TextWrapped = true, MultiLine = true, ClearTextOnFocus = false, Text = "", PlaceholderText = "Your code goes here"}, configPage)
@@ -2929,6 +3204,13 @@ local steps = {
             task.wait(1.5)
             loadBtn.Text = "Load config"
         end)
+        local defaults = {}
+        for id, c in pairs(controls) do defaults[id] = c.get() end
+        local resetBtn = button(configPage, "Reset to defaults", UDim2.new(1, -16, 0, 40))
+        tap(resetBtn, function()
+            for id, value in pairs(defaults) do controls[id].set(value) end
+            if warnUser then warnUser("Settings reset") end
+        end)
         camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
             fit = getFit()
             if panel.Visible and not busy then panelScale.Scale = fit end
@@ -2948,7 +3230,6 @@ local steps = {
         end)
         tap(copy, function()
             if setclipboard and pcall(setclipboard, consoleBox.Text) then
-                logUi("Console copied")
                 return
             end
             consoleBox:CaptureFocus()
@@ -3010,14 +3291,11 @@ anim(loader, 0.3, {GroupTransparency = 1})
 task.wait(0.3)
 loader:Destroy()
 
--- ============================================================
 -- Notifications
--- ============================================================
 local toasts = make("Frame", {AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -12, 1, -12), Size = UDim2.fromOffset(280, 400), BackgroundTransparency = 1}, gui)
 make("UIListLayout", {Padding = UDim.new(0, 8), VerticalAlignment = Enum.VerticalAlignment.Bottom, SortOrder = Enum.SortOrder.LayoutOrder}, toasts)
 
 local function notify(text, seconds)
-    logUi(text)
     local card = make("CanvasGroup", {Size = UDim2.new(1, 0, 0, 64), BackgroundColor3 = T.deep, BorderSizePixel = 0, GroupTransparency = 1}, toasts)
     round(card, 6)
     label(card, text, {Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -24, 1, -4), TextWrapped = true})
@@ -3033,62 +3311,35 @@ local function notify(text, seconds)
     end)
 end
 
--- ============================================================
--- Executor check
--- ============================================================
-local function checkExecutor()
-    local exName, exVersion
-    local identify = identifyexecutor or getexecutorname
-    if identify then
-        local ok, a, b = pcall(identify)
-        if ok then exName, exVersion = a, b end
+warnUser = notify
+
+local NEEDS = {
+    ["Auto copy"] = {"setclipboard"},
+}
+for feature, list in pairs(NEEDS) do
+    for _, fn in ipairs(list) do
+        if table.find(execMissing or {}, fn) then
+            logUi(feature .. " is unavailable (needs " .. fn .. ")")
+            notify(feature .. " won't work here: needs " .. fn, 7)
+            break
+        end
     end
-    local features = {
-        getgenv = getgenv, hookfunction = hookfunction, hookmetamethod = hookmetamethod,
-        getrawmetatable = getrawmetatable, getconnections = getconnections,
-        firetouchinterest = firetouchinterest, writefile = writefile, readfile = readfile,
-        setclipboard = setclipboard, request = request or http_request,
-    }
-    local found, total, missing = 0, 0, {}
-    for fkey, value in pairs(features) do
-        total += 1
-        if value then found += 1 else table.insert(missing, fkey) end
-    end
-    table.sort(missing)
-    if not exName and found == 0 then return "No executor detected", nil, missing end
-    local percent = math.floor(found / total * 100)
-    local title = tostring(exName or "Unknown executor") .. " " .. tostring(exVersion or "")
-    return title .. " (" .. percent .. "% of checks)", percent, missing
 end
 
-local summary, percent, missing = checkExecutor()
-addSection(configPage, "Executor")
-label(make("Frame", {Size = UDim2.new(1, -16, 0, 34), BackgroundTransparency = 1}, configPage), summary, {Size = UDim2.fromScale(1, 1), TextWrapped = true})
-if percent and #missing > 0 then logUi("Missing: " .. table.concat(missing, ", ")) end
+if execPercent and #execMissing > 0 then
+    logUi("Missing: " .. table.concat(execMissing, ", "))
+end
 
--- ============================================================
--- Reset to defaults
--- ============================================================
-local defaults = {}
-for id, c in pairs(controls) do defaults[id] = c.get() end
-local reset = button(configPage, "Reset to defaults", UDim2.new(1, -16, 0, 40))
-tap(reset, function()
-    for id, value in pairs(defaults) do controls[id].set(value) end
-    notify("Settings reset")
-end)
-
--- ============================================================
--- Search bar
--- ============================================================
+-- Search the current tab
 local bar = panel:FindFirstChildOfClass("Frame")
 local search = make("TextBox", {Position = UDim2.new(1, -270, 0, 7), Size = UDim2.fromOffset(220, 30), BorderSizePixel = 0, Font = Enum.Font.Gotham, TextSize = 14, TextColor3 = WHITE, Text = "", PlaceholderText = "Search this tab...", ClearTextOnFocus = false}, bar)
 round(search)
 paint(search, "BackgroundColor3", key("row"))
 
-local function matchesItem(item, query)
-    local desc = item:GetDescendants()
-    table.insert(desc, item)
-    for _, o in ipairs(desc) do
+local function matches(item, query)
+    local list = item:GetDescendants()
+    table.insert(list, item)
+    for _, o in ipairs(list) do
         if (o:IsA("TextLabel") or o:IsA("TextButton")) and o.Text:lower():find(query, 1, true) then return true end
     end
     return false
@@ -3099,7 +3350,7 @@ local function filter()
     for _, tab in ipairs(tabs) do
         if tab.page ~= consolePage then
             for _, item in ipairs(tab.page:GetChildren()) do
-                if item:IsA("GuiObject") then item.Visible = query == "" or matchesItem(item, query) end
+                if item:IsA("GuiObject") then item.Visible = query == "" or matches(item, query) end
             end
         end
     end
@@ -3115,13 +3366,13 @@ UserInputService.InputBegan:Connect(function(input, processed)
     if panel.Visible then closeUI() else openUI() end
 end)
 
-if not percent then
+if not execPercent then
     notify("No executor detected. The menu still works.", 5)
-elseif percent < 60 then
+elseif execPercent < 60 then
     notify("Warning: weak executor. Some scripts may not work.", 7)
 else
     notify("Loaded! Press RightShift to hide or show.", 4)
 end
 
-log("PLANTSAKEN 1.2.7 loaded (new UI + Stamina)")
+log("PLANTSAKEN 1.2.8 loaded (updated UI + full Stamina tab + tilted hitbox)")
 print("[Plantsaken] loaded OK")
