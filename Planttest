@@ -3,10 +3,7 @@ print("[Plantsaken] loading...")
 local Players          = game:GetService("Players")
 local ReplicatedStorage= game:GetService("ReplicatedStorage")
 local RunService       = game:GetService("RunService")
-local Debris           = game:GetService("Debris")
 local Lighting         = game:GetService("Lighting")
-local UserInputService = game:GetService("UserInputService")
-
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then return end
 local PlayerGui   = LocalPlayer:WaitForChild("PlayerGui")
@@ -19,7 +16,7 @@ local survivorsFolder = PlayersFolder:WaitForChild("Survivors", 10)
 if not killersFolder or not survivorsFolder then return end
 
 -- ============================================================
--- TASK LIMITER (limits task.spawn per frame)
+-- TASK LIMITER
 -- ============================================================
 local _taskCount = 0
 local _taskQueue = {}
@@ -49,9 +46,6 @@ function limitedSpawn(fn)
     end
 end
 
--- ============================================================
--- FPS COUNTER
--- ============================================================
 _fpsCount = 0
 RunService.Heartbeat:Connect(function() _fpsCount = _fpsCount + 1 end)
 
@@ -89,10 +83,7 @@ end
 updateKillerState()
 LocalPlayer.CharacterAdded:Connect(updateKillerState)
 task.spawn(function()
-    while true do
-        task.wait(2)
-        updateKillerState()
-    end
+    while true do task.wait(2); updateKillerState() end
 end)
 
 local MISC = { Fullbright = false, InfStamina = false }
@@ -122,12 +113,10 @@ function applyFullbright()
         if rf then pcall(function() rf:InvokeServer("GetCurrentLighting") end) end
     end)
 end
-
 function setFullbright(on)
     MISC.Fullbright = on
     if on then applyFullbright() end
 end
-
 local _fullbrightQueued = false
 Lighting.ChildAdded:Connect(function()
     if not MISC.Fullbright or _fullbrightQueued then return end
@@ -138,11 +127,9 @@ Lighting.ChildAdded:Connect(function()
     end)
 end)
 
--- Stamina helpers
 function getSprintModule()
     return getgenv().SprintModule or getgenv()._SharedSprintMod
 end
-
 function saveSprintDefault(k)
     local m = getSprintModule()
     if m and getgenv().SprintDefaults[k] == nil then
@@ -170,19 +157,14 @@ function applyInfStamina()
         if not sp then return end
         local m = require(sp)
         if not m then return end
-        if not m.DefaultsSet and type(m.Init) == "function" then
-            pcall(function() m.Init() end)
-        end
+        if not m.DefaultsSet and type(m.Init) == "function" then pcall(function() m.Init() end) end
         m.StaminaLoss, m.StaminaGain, m.MaxStamina = 0, 999, 999
         m.StaminaLossDisabled = true
         if m.Stamina and m.Stamina < 999 then m.Stamina = 999 end
         if type(m.StaminaCap) == "number" then m.StaminaCap = 999 end
-        if m.__staminaChangedEvent then
-            pcall(function() m.__staminaChangedEvent:Fire() end)
-        end
+        if m.__staminaChangedEvent then pcall(function() m.__staminaChangedEvent:Fire() end) end
     end)
 end
-
 function startInfStamina()
     if staminaThread then return end
     staminaThread = task.spawn(function()
@@ -193,14 +175,9 @@ function startInfStamina()
         staminaThread = nil
     end)
 end
-
 function stopInfStamina()
-    if staminaThread then
-        pcall(task.cancel, staminaThread)
-        staminaThread = nil
-    end
+    if staminaThread then pcall(task.cancel, staminaThread); staminaThread = nil end
 end
-
 function setInfStamina(on)
     MISC.InfStamina = on
     getgenv().InfEnabled = on
@@ -208,12 +185,9 @@ function setInfStamina(on)
     if on then
         if m and not infSavedDefaults then
             infSavedDefaults = {
-                StaminaLoss = m.StaminaLoss,
-                StaminaGain = m.StaminaGain,
-                MaxStamina = m.MaxStamina,
-                StaminaLossDisabled = m.StaminaLossDisabled,
-                StaminaCap = m.StaminaCap,
-                Stamina = m.Stamina,
+                StaminaLoss = m.StaminaLoss, StaminaGain = m.StaminaGain,
+                MaxStamina = m.MaxStamina, StaminaLossDisabled = m.StaminaLossDisabled,
+                StaminaCap = m.StaminaCap, Stamina = m.Stamina,
             }
         end
         saveSprintDefault("StaminaLoss")
@@ -243,10 +217,7 @@ LocalPlayer.CharacterAdded:Connect(function()
     end)
 end)
 
-local keepDirSpeedConn
-local noStaminaPenaltyConn
-local disableDirMovConn
-local disableDirMovRehookConn
+local keepDirSpeedConn, noStaminaPenaltyConn, disableDirMovConn, disableDirMovRehookConn
 
 local function getStaminaValues()
     local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
@@ -264,8 +235,7 @@ local function triggerUnsprint()
     local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
     local btn = pg and pg:FindFirstChild("MainUI") and pg.MainUI:FindFirstChild("SprintingButton", true)
     if btn then
-        if firesignal then
-            pcall(firesignal, btn.MouseButton1Up)
+        if firesignal then pcall(firesignal, btn.MouseButton1Up)
         else
             local ok = pcall(function() btn.MouseButton1Up:Fire() end)
             if not ok then pcall(function() btn:Activate() end) end
@@ -274,9 +244,7 @@ local function triggerUnsprint()
     local char = LocalPlayer and LocalPlayer.Character
     local sm = char and char:FindFirstChild("SpeedMultipliers")
     local sp = sm and sm:FindFirstChild("Sprinting")
-    if sp and sp:IsA("ValueBase") and sp.Value > 0 then
-        pcall(function() sp.Value = 0 end)
-    end
+    if sp and sp:IsA("ValueBase") and sp.Value > 0 then pcall(function() sp.Value = 0 end) end
 end
 
 local smUnsprinted = false
@@ -324,11 +292,8 @@ task.spawn(function()
             if st.MinStamina then m.MinStamina = ss.MinStamina end
             if st.StaminaGain then m.StaminaGain = ss.StaminaGain end
             if st.SprintSpeed then m.SprintSpeed = ss.SprintSpeed end
-            if getgenv().InfEnabled then
-                m.StaminaLoss = 0
-            elseif st.StaminaLoss then
-                m.StaminaLoss = ss.StaminaLoss
-            end
+            if getgenv().InfEnabled then m.StaminaLoss = 0
+            elseif st.StaminaLoss then m.StaminaLoss = ss.StaminaLoss end
         end
     end
 end)
@@ -413,7 +378,6 @@ function DisableLG()
 end
 
 local AutoOpt = { enabled = false, thread = nil, lowApplied = false }
-
 function startAutoOpt()
     if AutoOpt.thread then return end
     AutoOpt.enabled = true
@@ -437,7 +401,6 @@ function startAutoOpt()
         AutoOpt.thread = nil
     end)
 end
-
 function stopAutoOpt()
     AutoOpt.enabled = false
     if AutoOpt.thread then pcall(task.cancel, AutoOpt.thread); AutoOpt.thread = nil end
@@ -451,14 +414,23 @@ end
 -- LOGGING
 -- ============================================================
 local logs = {}
-local _notifyFn
+local consoleElement
+local CONFIG = {
+    AutoPunch = false, AutoPunchAccuracy = 80,
+    VoidRushControl = false, NoliTurnMult = 1000, NoliTurnSpeed = 10000,
+    DEBUG = true, AutoCoinFlip = false,
+    Shoot_Aim_helper = false,
+    Shoot_Aim_helper_method = "HumanoidRoot Lock",
+    Shoot_Aim_helper_look_loock = 1.6,
+    Shoot_360_Spin = false,
+}
 
 function log(text)
-    table.insert(logs, os.date("[%H:%M:%S] ") .. tostring(text))
+    local entry = os.date("[%H:%M:%S] ") .. tostring(text)
+    table.insert(logs, entry)
     if #logs > 200 then table.remove(logs, 1) end
-    if CONFIG.DEBUG then
-        warn("[PS] " .. tostring(text))
-    end
+    if CONFIG.DEBUG then warn("[PS] " .. tostring(text)) end
+    if consoleElement then pcall(function() consoleElement:Append(entry) end) end
 end
 
 -- ============================================================
@@ -469,9 +441,7 @@ function getRemote()
     if cachedRemote and cachedRemote.Parent then return cachedRemote end
     local ok, r = pcall(function()
         return ReplicatedStorage:WaitForChild("Modules",10)
-            :WaitForChild("Network",5)
-            :WaitForChild("Network",5)
-            :WaitForChild("RemoteEvent",5)
+            :WaitForChild("Network",5):WaitForChild("Network",5):WaitForChild("RemoteEvent",5)
     end)
     if ok and r then cachedRemote = r; return r end
     local ok2, r2 = pcall(function() return ReplicatedStorage.Modules.Network.Network.RemoteEvent end)
@@ -488,7 +458,7 @@ function IsPlayerKiller()
 end
 
 -- ============================================================
--- AUTO BLOCK (Name filter) — FAST PATH
+-- AUTO BLOCK
 -- ============================================================
 _G.BlockAbilityNames = {
     "PERFORATING","LACERATE","EVISCERATE","CARVING SLASH",
@@ -604,8 +574,7 @@ function scanFolderDeep(folder)
         if mod then loadModuleAssets(mod) end
     end
     for _, child in ipairs(folder:GetChildren()) do
-        if child:IsA("Folder") or child:IsA("Model") then
-            scanFolderDeep(child)
+        if child:IsA("Folder") or child:IsA("Model") then scanFolderDeep(child)
         elseif child:IsA("ModuleScript") then
             local n = child.Name
             if n == "Config" or n == "Behavior" or n == "Abilities" or n == "Stats" then
@@ -656,8 +625,7 @@ function blockDirectionOK(killer)
     if not my or not kr then return false end
     local dirToMe = (my.Position - kr.Position)
     if dirToMe.Magnitude < 0.1 then return true end
-    dirToMe = dirToMe.Unit
-    return dirToMe:Dot(kr.CFrame.LookVector) > 0.2
+    return dirToMe.Unit:Dot(kr.CFrame.LookVector) > 0.2
 end
 
 local lastGlobalBlock = 0
@@ -715,23 +683,18 @@ function getOrCreateVisual(killer, size)
     probe.Name = "AutoBlockHitbox_Frame"
     probe.Size = size
     probe.Anchored = true
-    probe.CanCollide = false
-    probe.CanTouch = false
-    probe.CanQuery = false
+    probe.CanCollide = false; probe.CanTouch = false; probe.CanQuery = false
     probe.CastShadow = false
     probe.Material = Enum.Material.ForceField
     probe.Transparency = 1
     probe.Parent = workspace
     local sb = Instance.new("SelectionBox")
-    sb.Adornee = probe
-    sb.LineThickness = 0.05
-    sb.Transparency = 1
+    sb.Adornee = probe; sb.LineThickness = 0.05; sb.Transparency = 1
     sb.Parent = probe
     entry = { part = probe, sb = sb }
     visualPool[killer] = entry
     return entry
 end
-
 function destroyVisual(killer)
     local entry = visualPool[killer]
     if entry then
@@ -739,7 +702,6 @@ function destroyVisual(killer)
         visualPool[killer] = nil
     end
 end
-
 function hideVisual(killer)
     local entry = visualPool[killer]
     if entry and entry.part then
@@ -756,7 +718,6 @@ end
 function NS_makeHitboxAndCheck(killerModel)
     if IsPlayerKiller() then return end
     if not killerModel or not killerModel.Parent then return end
-
     local hbCfg = NS_getKillerHitbox(killerModel.Name)
     local length = Settings.HitboxLength or hbCfg.length or 9
     local width  = Settings.HitboxWidth  or hbCfg.width  or 6
@@ -771,13 +732,11 @@ function NS_makeHitboxAndCheck(killerModel)
             if IsPlayerKiller() or not killerModel.Parent then break end
             local ckr = killerModel:FindFirstChild("HumanoidRootPart") or killerModel:FindFirstChild("RootPart")
             if not ckr then break end
-
             local myChar = LP and LP.Character
             local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
             if not myRoot then break end
 
             local boxCF = ckr.CFrame * CFrame.new(0, 0, -(length * 0.5))
-
             local playerInBox = pointInBox(myRoot.Position, boxCF, size)
             if not playerInBox and myChar then
                 for _, partName in ipairs({"UpperTorso","Torso","Head","LowerTorso"}) do
@@ -793,17 +752,14 @@ function NS_makeHitboxAndCheck(killerModel)
                 local now = tick()
                 local dt = now - (vis.lastTiltTime or now)
                 if dt <= 0.001 or dt > 0.25 then dt = 1 / 60 end
-
                 local look = ckr.CFrame.LookVector
                 local turnRate = 0
                 if vis.lastKillerLook then
                     local dot = math.clamp(vis.lastKillerLook:Dot(look), -1, 1)
-                    local ang = math.acos(dot)
-                    turnRate = ang / dt
+                    turnRate = math.acos(dot) / dt
                 end
                 vis.lastKillerLook = look
                 vis.lastTiltTime = now
-
                 if not vis.visRot then
                     vis.visRot = boxCF.Rotation
                 else
@@ -811,15 +767,11 @@ function NS_makeHitboxAndCheck(killerModel)
                     local alpha = math.clamp(1 - math.exp(-dt * followSpeed), 0.04, 0.92)
                     vis.visRot = vis.visRot:Lerp(boxCF.Rotation, alpha)
                 end
-
                 local center = ckr.Position + vis.visRot.LookVector * (length * 0.5)
                 local visualCF = CFrame.new(center) * vis.visRot
-
                 vis.part.Size = size
                 vis.part.CFrame = visualCF
-                vis.part.Color = playerInBox
-                    and Color3.fromRGB(40,255,80)
-                    or  Color3.fromRGB(255,40,40)
+                vis.part.Color = playerInBox and Color3.fromRGB(40,255,80) or Color3.fromRGB(255,40,40)
                 vis.part.Transparency = Settings.HitboxTransparency or 0.45
                 vis.sb.Color3 = vis.part.Color
                 vis.sb.Transparency = Settings.OutlineTransparency or 0.4
@@ -828,7 +780,6 @@ function NS_makeHitboxAndCheck(killerModel)
             if playerInBox and not blockedOnce then
                 if fireBlockOnce() then blockedOnce = true end
             end
-
             RunService.Heartbeat:Wait()
         end
         hideVisual(killerModel)
@@ -864,17 +815,12 @@ end
 
 local blockHookedKillers = setmetatable({}, { __mode = "k" })
 local killerConns        = setmetatable({}, { __mode = "k" })
-
 function disconnectKiller(killer)
     local list = killerConns[killer]
-    if list then
-        for _, c in ipairs(list) do pcall(function() c:Disconnect() end) end
-        killerConns[killer] = nil
-    end
+    if list then for _, c in ipairs(list) do pcall(function() c:Disconnect() end) end; killerConns[killer] = nil end
     blockHookedKillers[killer] = nil
     pcall(destroyVisual, killer)
 end
-
 function addConn(killer, conn)
     local list = killerConns[killer]
     if not list then list = {}; killerConns[killer] = list end
@@ -884,10 +830,7 @@ end
 function tryTrigger(killer, reason)
     if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
     if not blockDistanceOK(killer) then return end
-    -- FAST PATH: fire immediately if killer is facing us
-    if blockDirectionOK(killer) then
-        fireBlockOnce()
-    end
+    if blockDirectionOK(killer) then fireBlockOnce() end
     createBlockBox(killer)
 end
 
@@ -899,10 +842,7 @@ function tryHookAnimator(killer, animator)
         if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
         local anim = track and track.Animation
         local id = idKey(anim and anim.AnimationId)
-        local matched = false
-        if id and BLOCK_ANIM_IDS[id] then matched = true end
-        if track and nameMatchesBlock(track.Name) then matched = true end
-        if anim and nameMatchesBlock(anim.Name) then matched = true end
+        local matched = (id and BLOCK_ANIM_IDS[id]) or (track and nameMatchesBlock(track.Name)) or (anim and nameMatchesBlock(anim.Name))
         if matched and id then BLOCK_ANIM_IDS[id] = true end
         if not matched then return end
         tryTrigger(killer, "anim:" .. tostring(track and track.Name))
@@ -916,12 +856,8 @@ function hookSound(killer, s)
     local function check()
         if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
         local sid = idKey(s.SoundId)
-        local matched = false
-        if sid and BLOCK_SOUND_IDS[sid] then matched = true end
-        if nameMatchesBlock(s.Name) then
-            matched = true
-            if sid then BLOCK_SOUND_IDS[sid] = true end
-        end
+        local matched = (sid and BLOCK_SOUND_IDS[sid]) or nameMatchesBlock(s.Name)
+        if matched and sid and not BLOCK_SOUND_IDS[sid] then BLOCK_SOUND_IDS[sid] = true end
         if not matched then return end
         tryTrigger(killer, "sound:" .. tostring(s.Name))
     end
@@ -959,12 +895,10 @@ function hookKillerFiltered(killer)
         local animator = hum:FindFirstChildOfClass("Animator")
         if animator then tryHookAnimator(killer, animator) end
     end
-
     for _, d in ipairs(killer:GetDescendants()) do
         if d:IsA("Sound") then hookSound(killer, d)
         elseif d:IsA("Animator") then tryHookAnimator(killer, d) end
     end
-
     addConn(killer, killer.DescendantAdded:Connect(function(d)
         if d:IsA("Sound") then hookSound(killer, d)
         elseif d:IsA("Animator") then tryHookAnimator(killer, d)
@@ -976,7 +910,6 @@ function hookKillerFiltered(killer)
             end))
         end
     end))
-
     local lastAbilityToken = killer:GetAttribute("AbilityLastUsed")
     addConn(killer, killer:GetAttributeChangedSignal("AbilityLastUsed"):Connect(function()
         local cur = killer:GetAttribute("AbilityLastUsed")
@@ -984,13 +917,11 @@ function hookKillerFiltered(killer)
         lastAbilityToken = cur
         onAbilityAttrChanged(killer, "AbilityLastUsed")
     end))
-
     for _, attr in ipairs({"AbilityName","LastAbility","CurrentAbility","LastAbilityName","AbilityUsed","Ability","CurrentAttack"}) do
         addConn(killer, killer:GetAttributeChangedSignal(attr):Connect(function()
             onAbilityAttrChanged(killer, attr)
         end))
     end
-
     addConn(killer, killer.Destroying:Connect(function() disconnectKiller(killer) end))
     addConn(killer, killer.AncestryChanged:Connect(function(_, parent)
         if not parent then disconnectKiller(killer) end
@@ -1021,20 +952,17 @@ local function startKillerHookLoop()
         _killerHookLoop = nil
     end)
 end
-
 function StopABDetect()
     _killerHookRunning = false
     for k in pairs(blockHookedKillers) do disconnectKiller(k) end
     for k in pairs(visualPool) do pcall(destroyVisual, k) end
 end
-
 function SyncABDetect()
     if _G.AutoBlockEnabled then
         pcall(scanAllKillerAssets)
         startKillerHookLoop()
     end
 end
-
 function setAutoBlock(on)
     _G.AutoBlockEnabled = on
     Settings.AutoBlock = on
@@ -1095,7 +1023,6 @@ function GH_Aimbot_BuildAnimData()
         end
     end
 end
-
 function GH_Aimbot_RebuildLookup()
     local lookup = {}
     if not GH_Aimbot.Selected or #GH_Aimbot.Selected == 0 then
@@ -1108,7 +1035,6 @@ function GH_Aimbot_RebuildLookup()
     end
     GH_Aimbot.ActiveAnimLookup = lookup
 end
-
 function GH_Aimbot_ApplySelection()
     for _, v in pairs(GH_Aimbot.AimbotValues) do v.Enabled = false end
     if Settings.GlobalAimbotEnabled and GH_Aimbot.Selected and #GH_Aimbot.Selected > 0 then
@@ -1118,7 +1044,6 @@ function GH_Aimbot_ApplySelection()
     end
     GH_Aimbot_RebuildLookup()
 end
-
 function GH_Aimbot_GetNearestKiller(maxDist)
     local p = workspace:FindFirstChild("Players")
     local folder = p and p:FindFirstChild("Killers")
@@ -1136,7 +1061,6 @@ function GH_Aimbot_GetNearestKiller(maxDist)
     end
     return best
 end
-
 function GH_Aimbot_GetNearestSurvivor(maxDist, mode)
     local p = workspace:FindFirstChild("Players")
     local folder = p and p:FindFirstChild("Survivors")
@@ -1162,7 +1086,6 @@ function GH_Aimbot_GetNearestSurvivor(maxDist, mode)
     end
     return best
 end
-
 function GH_Aimbot_FreezeChar(char, freeze)
     local hum = char and char:FindFirstChildOfClass("Humanoid"); if not hum then return end
     if freeze then
@@ -1175,7 +1098,6 @@ function GH_Aimbot_FreezeChar(char, freeze)
         hum.WalkSpeed = 16
     end
 end
-
 function GH_Aimbot_CheckAnimations()
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -1189,7 +1111,6 @@ function GH_Aimbot_CheckAnimations()
     end
     return nil, nil
 end
-
 function GH_Aimbot_Start()
     if GH_Aimbot._built then
         GH_Aimbot.AimbotValues.Chance.FreezeChar = Settings.AimbotGH_Chance_FreezeChar
@@ -1214,8 +1135,7 @@ function GH_Aimbot_Start()
         if GH_Aimbot.LastFinishedTrack and not GH_Aimbot.LastFinishedTrack.IsPlaying then
             GH_Aimbot.LastFinishedTrack = nil
         end
-        if next(GH_Aimbot.ActiveAnimLookup) == nil
-           and not GH_Aimbot.ActiveLock.IsActive and not _chancePending then return end
+        if next(GH_Aimbot.ActiveAnimLookup) == nil and not GH_Aimbot.ActiveLock.IsActive and not _chancePending then return end
         local char = LocalPlayer.Character
         local myRoot = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -1240,8 +1160,7 @@ function GH_Aimbot_Start()
                     local modeName, trackRef = _cachedChar, _cachedTrack
                     _cachedChar, _cachedTrack = nil, nil
                     local function activateLock(tgt, mode, track)
-                        if not GH_Aimbot._built then return end
-                        if GH_Aimbot.ActiveLock.IsActive then return end
+                        if not GH_Aimbot._built or GH_Aimbot.ActiveLock.IsActive then return end
                         if not tgt or not tgt.Parent then return end
                         GH_Aimbot.ActiveLock.IsActive  = true
                         GH_Aimbot.ActiveLock.Target    = tgt
@@ -1256,8 +1175,7 @@ function GH_Aimbot_Start()
                         end
                     end
                     if modeName == "Chance" then
-                        local delay = tonumber(Settings.AimbotGH_Chance_Delay)
-                                   or tonumber(v and v.Delay) or 0
+                        local delay = tonumber(Settings.AimbotGH_Chance_Delay) or tonumber(v and v.Delay) or 0
                         GH_Aimbot.AimbotValues.Chance.Delay = delay
                         if delay > 0 then
                             _chancePending = true
@@ -1275,7 +1193,6 @@ function GH_Aimbot_Start()
             end
             return
         end
-
         local mode = GH_Aimbot.ActiveLock.Mode
         local v = GH_Aimbot.AimbotValues[mode]
         local elapsed = tick() - GH_Aimbot.ActiveLock.StartTime
@@ -1300,13 +1217,9 @@ function GH_Aimbot_Start()
         local gm = GH_Aimbot.GlobalMode
         local cf = CFrame.lookAt(myRoot.Position, Vector3.new(aimPos.X, myRoot.Position.Y, aimPos.Z))
         local function applyLock()
-            if mode == "Chance" then
-                myRoot.CFrame = cf
-            elseif (pos - myRoot.Position).Magnitude < 6 then
-                myRoot.CFrame = cf
-            else
-                myRoot.CFrame = myRoot.CFrame:Lerp(cf, 0.65)
-            end
+            if mode == "Chance" then myRoot.CFrame = cf
+            elseif (pos - myRoot.Position).Magnitude < 6 then myRoot.CFrame = cf
+            else myRoot.CFrame = myRoot.CFrame:Lerp(cf, 0.65) end
         end
         if gm == "Char + Cam Lock" then
             applyLock()
@@ -1317,7 +1230,6 @@ function GH_Aimbot_Start()
         end
     end)
 end
-
 function GH_Aimbot_Stop()
     GH_Aimbot.ActiveLock.IsActive = false
     if GH_Aimbot._renderConn then
@@ -1331,7 +1243,7 @@ function GH_Aimbot_Stop()
 end
 
 -- ============================================================
--- HDT (Fixed - more robust detection)
+-- HDT (FIXED)
 -- ============================================================
 HDT = { enabled=false, speed=40, delay=0.05, duration=0.6, debounce=false, lastDamage=0 }
 local HDT_BIND = "HDT_MoveBind"
@@ -1381,7 +1293,7 @@ function HDT_Dash(km)
     if (kr.Position - hrp.Position).Magnitude < 2.5 then return end
     HDT.debounce = true
     local oWS, oAR = h.WalkSpeed, h.AutoRotate
-    h.WalkSpeed, h.AutoRotate = 40, true
+    h.WalkSpeed, h.AutoRotate = HDT.speed or 40, true
     local st = tick()
     pcall(function() RunService:UnbindFromRenderStep(HDT_BIND) end)
     RunService:BindToRenderStep(HDT_BIND, Enum.RenderPriority.Last.Value + 1, function()
@@ -1393,14 +1305,14 @@ function HDT_Dash(km)
         if not t then HDT.debounce = false; return end
         local flat = Vector3.new(t.Position.X - hrp.Position.X, 0, t.Position.Z - hrp.Position.Z)
         if flat.Magnitude <= 2 then HDT.debounce = false; return end
-        h.WalkSpeed = 40
+        h.WalkSpeed = HDT.speed or 40
         h:Move(flat.Unit, false)
         if tick() - st > HDT.duration then HDT.debounce = false end
     end)
     local hb
     hb = RunService.Heartbeat:Connect(function()
         if not HDT.debounce then if hb then hb:Disconnect() end; return end
-        if h and h.Parent then h.WalkSpeed = 40 end
+        if h and h.Parent then h.WalkSpeed = HDT.speed or 40 end
     end)
     task.delay(HDT.duration + 0.2, function()
         if HDT.debounce then HDT.debounce = false end
@@ -1471,7 +1383,6 @@ function HDT_TryAttach()
         if d:IsA("Sound") then HDT_HookSound(d) end
     end)
 end
-
 function HDT_StartWatcher()
     if not HDT.enabled then return end
     HDT_TryAttach()
@@ -1491,7 +1402,6 @@ function HDT_StartWatcher()
         end)
     end
 end
-
 function HDT_StopWatcher()
     HDT.enabled = false
     if HDT_WC then pcall(function() HDT_WC:Disconnect() end); HDT_WC = nil end
@@ -1531,14 +1441,7 @@ LocalPlayer.CharacterAdded:Connect(function(c) task.wait(0.5); HDT_TrackDMG(c) e
 -- ============================================================
 -- SILENT AIM
 -- ============================================================
-Silent = {
-    crystal = false,
-    crystalPred = 2.5,
-    crystalY = 1.5,
-    dusk = false,
-    duskPred = 0.5,
-    hooked = false,
-}
+Silent = { crystal=false, crystalPred=2.5, crystalY=1.5, dusk=false, duskPred=0.5, hooked=false }
 
 function Silent_GetNearestKillerModel(maxDist)
     maxDist = maxDist or math.huge
@@ -1554,15 +1457,12 @@ function Silent_GetNearestKillerModel(maxDist)
             local hum = m:FindFirstChildOfClass("Humanoid")
             if hrp and hum and hum.Health > 0 then
                 local d = (hrp.Position - my.Position).Magnitude
-                if d < bestD then
-                    bestD, best = d, m
-                end
+                if d < bestD then bestD, best = d, m end
             end
         end
     end
     return best
 end
-
 function Silent_aimCamCF()
     local killer = Silent_GetNearestKillerModel(math.huge)
     local my = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -1584,7 +1484,6 @@ function Silent_aimCamCF()
     if dir.Magnitude < 0.01 then return nil end
     return CFrame.new(cam.CFrame.Position) * CFrame.lookAt(Vector3.zero, dir.Unit).Rotation
 end
-
 function Silent_aimMousePos()
     local killer = Silent_GetNearestKillerModel(math.huge)
     if not killer then return nil end
@@ -1603,12 +1502,8 @@ function Silent_aimMousePos()
     local cam = workspace.CurrentCamera
     if not cam then return nil end
     local sp, onScreen = cam:WorldToViewportPoint(pos)
-    if not onScreen then
-        return Vector2.new(sp.X, sp.Y)
-    end
     return Vector2.new(sp.X, sp.Y)
 end
-
 function Silent_getRF()
     local ok, rf = pcall(function()
         local mods = ReplicatedStorage:FindFirstChild("Modules")
@@ -1618,16 +1513,13 @@ function Silent_getRF()
         if rf and rf:IsA("RemoteFunction") then return rf end
         if mods then
             for _, d in ipairs(mods:GetDescendants()) do
-                if d:IsA("RemoteFunction") and (d.Name == "RemoteFunction" or d.Name == "RF") then
-                    return d
-                end
+                if d:IsA("RemoteFunction") and (d.Name == "RemoteFunction" or d.Name == "RF") then return d end
             end
         end
         return nil
     end)
     return ok and rf or nil
 end
-
 function Silent_isSurvivor()
     local c = LocalPlayer.Character
     if not c then return false end
@@ -1635,7 +1527,6 @@ function Silent_isSurvivor()
     if c.Parent and c.Parent.Name == "Survivors" then return true end
     return true
 end
-
 function Silent_install()
     if Silent.hooked then return true end
     if not (Silent.crystal or Silent.dusk) then return false end
@@ -1652,14 +1543,12 @@ function Silent_install()
         end)
         return false
     end
-
     local function shouldRedirect(kind)
         if not Silent_isSurvivor() then return false end
         if kind == "cam" then return Silent.crystal == true end
         if kind == "mouse" then return Silent.dusk == true end
         return false
     end
-
     local ok = false
     if typeof(getcallbackvalue) == "function" and typeof(hookfunction) == "function" then
         ok = pcall(function()
@@ -1679,7 +1568,6 @@ function Silent_install()
             end)
         end)
     end
-
     if not ok then
         ok = pcall(function()
             local old = rf.OnClientInvoke
@@ -1696,16 +1584,13 @@ function Silent_install()
             end
         end)
     end
-
     Silent.hooked = ok
     return ok
 end
-
 function Silent_EnableCrystal(on)
     Silent.crystal = on and true or false
     if Silent.crystal or Silent.dusk then Silent_install() end
 end
-
 function Silent_EnableDusk(on)
     Silent.dusk = on and true or false
     if Silent.crystal or Silent.dusk then Silent_install() end
@@ -1807,9 +1692,7 @@ function ShadAutoSlash_FUNC()
                 end
                 if closest then
                     local remote = getRemote()
-                    if remote then
-                        pcall(function() remote:FireServer("UseActorAbility", {"Slash"}) end)
-                    end
+                    if remote then pcall(function() remote:FireServer("UseActorAbility", {"Slash"}) end) end
                 end
             end
         end
@@ -2004,8 +1887,7 @@ task.spawn(function()
         if ESP_CFG.EspItem then
             pcall(function()
                 for o in pairs(espItemModels) do
-                    if not o.Parent then
-                        espItemModels[o] = nil
+                    if not o.Parent then espItemModels[o] = nil
                     else
                         am[o] = { color=ESP_CFG.itemColor, text=function()
                             local nn = o.Name:lower()
@@ -2021,8 +1903,7 @@ task.spawn(function()
             pcall(function()
                 for model, data in pairs(ESP_GearCache) do
                     if not model.Parent or not data.part.Parent then
-                        ESP_GearCache[model] = nil
-                        ESP_Drop(model)
+                        ESP_GearCache[model] = nil; ESP_Drop(model)
                     else
                         am[model] = { color=ESP_CFG.gearColor, text=function() return "Gear" end, customRoot=data.part }
                     end
@@ -2050,18 +1931,8 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- CONFIG
+-- AUTO PUNCH
 -- ============================================================
-local CONFIG = {
-    AutoPunch = false, AutoPunchAccuracy = 80,
-    VoidRushControl = false, NoliTurnMult = 1000, NoliTurnSpeed = 10000,
-    DEBUG = true, AutoCoinFlip = false,
-    Shoot_Aim_helper = false,
-    Shoot_Aim_helper_method = "HumanoidRoot Lock",
-    Shoot_Aim_helper_look_loock = 1.6,
-    Shoot_360_Spin = false,
-}
-
 local LocalCharacter, LocalHumanoid, LocalRoot, SpeedMultipliers, FOVMultipliers
 local isPunching = false
 
@@ -2079,7 +1950,6 @@ function GetClosestKiller(Distance)
     end
     return SK, SD
 end
-
 function FirePunch()
     local re = getRemote()
     if re then
@@ -2088,7 +1958,6 @@ function FirePunch()
         end)
     end
 end
-
 function SetupAutoPunch(character)
     LocalCharacter = character
     LocalHumanoid = character:WaitForChild("Humanoid", 5)
@@ -2201,17 +2070,13 @@ function getFirstValidKillerAB()
     end
     return nil
 end
-
 function getPingAB()
-    local ok, val = pcall(function()
-        return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
-    end)
+    local ok, val = pcall(function() return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() end)
     if ok and val then return val end
     local ok2, val2 = pcall(function() return LocalPlayer:GetNetworkPing() * 1000 end)
     if ok2 and val2 then return val2 end
     return 20
 end
-
 function runPlaceSequence()
     if not bsEnabled or bsRunning then return end
     bsRunning = true
@@ -2242,7 +2107,6 @@ function runPlaceSequence()
     end
     bsRunning = false
 end
-
 function runDashstabSequence()
     if not bsDashstabEnabled or bsRunning then return end
     bsRunning = true
@@ -2293,12 +2157,9 @@ pcall(function()
                         local tCF  = kHrp.CFrame * CFrame.new(0, 0, bsBehindStuds)
                         local tDir = hrp.CFrame * CFrame.new(0, -90000, 0)
                         local tEnd = hrp.CFrame * CFrame.new(0, 0, 0)
-                        if bsMoreDirectRN then
-                            args[1] = CharReplicationAB.Serialize(tDir, hrp.AssemblyLinearVelocity)
-                        elseif bsMoreDirectEnd then
-                            args[1] = CharReplicationAB.Serialize(tEnd, hrp.AssemblyLinearVelocity)
-                        elseif bsDoitmate then
-                            args[1] = CharReplicationAB.Serialize(tCF, hrp.AssemblyLinearVelocity)
+                        if bsMoreDirectRN then args[1] = CharReplicationAB.Serialize(tDir, hrp.AssemblyLinearVelocity)
+                        elseif bsMoreDirectEnd then args[1] = CharReplicationAB.Serialize(tEnd, hrp.AssemblyLinearVelocity)
+                        elseif bsDoitmate then args[1] = CharReplicationAB.Serialize(tCF, hrp.AssemblyLinearVelocity)
                         end
                     end
                 end
@@ -2359,7 +2220,7 @@ RunService.Heartbeat:Connect(function(dt)
 end)
 
 -- ============================================================
--- AUTO COIN FLIP
+-- AUTO COIN FLIP + CHANCE AIM
 -- ============================================================
 local autoCoinFlipThread
 function SetupAutoCoinFlip()
@@ -2383,9 +2244,7 @@ function SetupAutoCoinFlip()
     end
     if LocalPlayer.Character and LocalPlayer.Character.Name == "Chance" then
         isChance = true
-        pcall(function()
-            charges = LocalPlayer.PlayerGui.MainUI.AbilityContainer.Shoot.Charges
-        end)
+        pcall(function() charges = LocalPlayer.PlayerGui.MainUI.AbilityContainer.Shoot.Charges end)
         startLoop()
     end
     LocalPlayer.CharacterAdded:Connect(function(character)
@@ -2394,17 +2253,12 @@ function SetupAutoCoinFlip()
         if character.Name == "Chance" then
             isChance = true
             task.wait(2)
-            pcall(function()
-                charges = Players:GetPlayerFromCharacter(character).PlayerGui.MainUI.AbilityContainer.Shoot.Charges
-            end)
+            pcall(function() charges = Players:GetPlayerFromCharacter(character).PlayerGui.MainUI.AbilityContainer.Shoot.Charges end)
             startLoop()
         end
     end)
 end
 
--- ============================================================
--- CHANCE SHOOT AIM
--- ============================================================
 local shootConn1, shootConn2, shootConn3
 function SetupShootAimHelper()
     local animIds = {}
@@ -2428,7 +2282,6 @@ function SetupShootAimHelper()
     if shootConn2 then shootConn2:Disconnect(); shootConn2 = nil end
     if shootConn3 then shootConn3:Disconnect(); shootConn3 = nil end
     if not CONFIG.Shoot_Aim_helper then return end
-
     local function hookCharacter()
         local humanoid = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid")
         if humanoid then
@@ -2491,563 +2344,334 @@ function SetupShootAimHelper()
 end
 
 -- ============================================================
--- FLUENT UI
+-- RAYFIELD UI (Red Field theme)
 -- ============================================================
-local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
-local SaveManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/dawid-scripts/Fluent/master/Addons/SaveManager.lua"))()
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
+local rgb = Color3.fromRGB
+local function grad(a, b) return ColorSequence.new(a, b or a) end
 
-local GREEN = Color3.fromRGB(46, 204, 113)
-local DARK_GREEN = Color3.fromRGB(10, 48, 28)
-local DEFAULT_ACCENT = Color3.fromRGB(96, 205, 255)
-local TRANSPARENCY = 0.3
+local function redTheme(accent)
+    local light = accent:Lerp(Color3.new(1, 1, 1), 0.3)
+    local dark = accent:Lerp(Color3.new(0, 0, 0), 0.55)
+    return {
+        WindowColor = grad(rgb(45, 8, 10), rgb(16, 4, 5)),
+        ShadowColor = rgb(40, 0, 0),
+        ContentColor = rgb(255, 232, 232),
+        TitlingColor = rgb(255, 255, 255),
+        ActionColor = light,
+        TabColor = rgb(255, 255, 255),
+        TabBackground = grad(accent, dark),
+        ElementGradient = grad(rgb(62, 14, 18), rgb(42, 9, 12)),
+        ElementStroke = dark,
+        StatBackground = rgb(55, 12, 16),
+        AccentColor = accent,
+        AccentStroke = light,
+        SliderBackground = dark,
+        SliderProgress = grad(accent, light),
+        SliderStroke = accent,
+        SliderHandle = rgb(255, 240, 240),
+        ToggleTrack = rgb(35, 6, 8),
+        DropdownHighlight = accent,
+        FieldBackground = rgb(70, 16, 20),
+        FieldGlow = accent,
+    }
+end
 
-local Window = Fluent:CreateWindow({
-    Title = "Plantsaken",
-    SubTitle = "Fluent",
-    TabWidth = 130,
-    Size = UDim2.fromOffset(620, 420),
-    Acrylic = false,
-    Theme = "Dark",
-    MinimizeKey = Enum.KeyCode.LeftControl
+local accent = rgb(225, 35, 45)
+
+local window = Rayfield:CreateWindow({
+    name = "Plantsaken",
+    subtitle = "Red Field",
+    showName = "Plantsaken",
+    sidebarLayout = true,
+    theme = redTheme(accent),
+    configuration = { autoSave = true, autoLoad = true, fileName = "Plantsaken" },
 })
+window:CreateTag({ text = "v1.3.0", color = accent })
 
+-- Loading notification
+window:Notify({ title = "Plantsaken", content = "Red field is loading...", duration = 5 })
+task.wait(0.4)
+
+-- ============================================================
+-- TABS
+-- ============================================================
 local Tabs = {
-    ESP        = Window:AddTab({ Title = "ESP",        Icon = "eye" }),
-    Stamina    = Window:AddTab({ Title = "Stamina",    Icon = "zap" }),
-    AutoBlock  = Window:AddTab({ Title = "Auto Block", Icon = "shield" }),
-    Survival   = Window:AddTab({ Title = "Survival",   Icon = "user" }),
-    Aimbot     = Window:AddTab({ Title = "Aimbot",     Icon = "crosshair" }),
-    Killer     = Window:AddTab({ Title = "Killer",     Icon = "skull" }),
-    Backstab   = Window:AddTab({ Title = "Backstab",   Icon = "target" }),
-    Config     = Window:AddTab({ Title = "Config",     Icon = "settings" }),
-    Console    = Window:AddTab({ Title = "Console",    Icon = "terminal" }),
+    ESP       = window:CreateTab({ name = "ESP" }),
+    Stamina   = window:CreateTab({ name = "Stamina" }),
+    AutoBlock = window:CreateTab({ name = "Auto Block" }),
+    Survival  = window:CreateTab({ name = "Survival" }),
+    Aimbot    = window:CreateTab({ name = "Aimbot" }),
+    Killer    = window:CreateTab({ name = "Killer" }),
+    Backstab  = window:CreateTab({ name = "Backstab" }),
+    Config    = window:CreateTab({ name = "Config" }),
+    Console   = window:CreateTab({ name = "Console" }),
 }
-
-local Options = Fluent.Options
-
----------------- Toast notification helper ----------------
-local function notify(text, seconds)
-    table.insert(logs, os.date("[%H:%M:%S] ") .. text)
-    if #logs > 200 then table.remove(logs, 1) end
-    Fluent:Notify({ Title = "Plantsaken", Content = text, Duration = seconds or 3 })
-end
-
----------------- Safe toggle callback wrapper ----------------
-local function safe(name, fn)
-    task.spawn(function()
-        local ok, err = pcall(fn)
-        if not ok then
-            log(name .. " error: " .. tostring(err))
-            notify(name .. " error: " .. tostring(err), 5)
-        end
-    end)
-end
 
 -- ============================================================
 -- ESP TAB
 -- ============================================================
-local espPlayer = Tabs.ESP:AddSection("Player ESP")
-espPlayer:AddToggle("EspKiller", {
-    Title = "Killer ESP", Default = false, Flag = "EspKiller",
-    Callback = function(v) ESP_CFG.EspKiller = v end,
-})
-espPlayer:AddToggle("EspSurv", {
-    Title = "Survivor ESP", Default = false, Flag = "EspSurv",
-    Callback = function(v) ESP_CFG.EspSurv = v end,
-})
+local espPlayer = Tabs.ESP:CreateSection({ name = "Player ESP" })
+espPlayer:CreateToggle({ name = "Killer ESP", value = false, callback = function(v) ESP_CFG.EspKiller = v end })
+espPlayer:CreateToggle({ name = "Survivor ESP", value = false, callback = function(v) ESP_CFG.EspSurv = v end })
 
-local espObj = Tabs.ESP:AddSection("Object ESP")
-espObj:AddToggle("EspGen", {
-    Title = "Generator ESP", Default = false, Flag = "EspGen",
-    Callback = function(v) ESP_CFG.EspGen = v; if v then pcall(ESP_UpdateGens) end end,
-})
-espObj:AddToggle("EspItem", {
-    Title = "Item ESP", Default = false, Flag = "EspItem",
-    Callback = function(v) ESP_CFG.EspItem = v end,
-})
-espObj:AddToggle("EspGear", {
-    Title = "Gear ESP", Default = false, Flag = "EspGear",
-    Callback = function(v)
-        ESP_CFG.EspGear = v
-        if v then
-            task.spawn(function()
-                for _, inst in ipairs(workspace:GetDescendants()) do
-                    if inst:IsA("ProximityPrompt") then pcall(ESP_RegisterGear, inst) end
-                end
-            end)
-        end
-    end,
-})
+local espObj = Tabs.ESP:CreateSection({ name = "Object ESP" })
+espObj:CreateToggle({ name = "Generator ESP", value = false, callback = function(v)
+    ESP_CFG.EspGen = v
+    if v then pcall(ESP_UpdateGens) end
+end })
+espObj:CreateToggle({ name = "Item ESP", value = false, callback = function(v) ESP_CFG.EspItem = v end })
+espObj:CreateToggle({ name = "Gear ESP", value = false, callback = function(v)
+    ESP_CFG.EspGear = v
+    if v then
+        task.spawn(function()
+            for _, inst in ipairs(workspace:GetDescendants()) do
+                if inst:IsA("ProximityPrompt") then pcall(ESP_RegisterGear, inst) end
+            end
+        end)
+    end
+end })
 
-local espStyle = Tabs.ESP:AddSection("ESP Style")
-espStyle:AddToggle("OutlineOnly", {
-    Title = "Outline Only", Default = false, Flag = "OutlineOnly",
-    Callback = function(v) ESP_CFG.OutlineOnly = v end,
-})
-espStyle:AddToggle("NoOutline", {
-    Title = "Fill Only (No Outline)", Default = false, Flag = "NoOutline",
-    Callback = function(v) ESP_CFG.NoOutline = v end,
-})
+local espStyle = Tabs.ESP:CreateSection({ name = "ESP Style" })
+espStyle:CreateToggle({ name = "Outline Only", value = false, callback = function(v) ESP_CFG.OutlineOnly = v end })
+espStyle:CreateToggle({ name = "Fill Only (No Outline)", value = false, callback = function(v) ESP_CFG.NoOutline = v end })
 
-Tabs.ESP:AddButton({
-    Title = "Clear All ESP",
-    Callback = function()
-        for m in pairs(ESP_Cache) do ESP_Drop(m) end
-        ESP_Cache = {}; ESP_GearCache = {}
-        notify("ESP cleared", 2)
-    end,
-})
+Tabs.ESP:CreateButton({ name = "Clear All ESP", description = "Remove every ESP highlight", callback = function()
+    for m in pairs(ESP_Cache) do ESP_Drop(m) end
+    ESP_Cache = {}; ESP_GearCache = {}
+end })
 
 -- ============================================================
 -- STAMINA TAB
 -- ============================================================
-local stamMain = Tabs.Stamina:AddSection("Stamina")
-stamMain:AddToggle("AutoUnsprint", {
-    Title = "Auto Unsprint", Default = false, Flag = "AutoUnsprint",
-    Callback = function(v) getgenv().SM_Enabled = v end,
-})
-stamMain:AddSlider("UnsprintThreshold", {
-    Title = "Unsprint at Stamina", Min = 1, Max = 100, Default = 10, Rounding = 0, Flag = "UnsprintThreshold",
-    Callback = function(v) getgenv().SM_Threshold = v end,
-})
-stamMain:AddToggle("KeepDirSpeed", {
-    Title = "Keep Directional Speed", Default = false, Flag = "KeepDirSpeed",
-    Callback = function(v)
-        if keepDirSpeedConn then keepDirSpeedConn:Disconnect(); keepDirSpeedConn = nil end
-        if v then
-            keepDirSpeedConn = RunService.Heartbeat:Connect(function()
-                local sm = workspace:FindFirstChild("SpeedMultipliers", true)
-                local dm = sm and sm:FindFirstChild("DirectionalMovement")
-                if dm and dm:IsA("NumberValue") then dm.Value = 1 end
-            end)
-        end
-    end,
-})
-stamMain:AddToggle("RemoveMoveLock", {
-    Title = "Remove Movement Lock", Default = false, Flag = "RemoveMoveLock",
-    Callback = function(v)
-        getgenv()._disableDirMovementEnabled = v
-        if v then
-            removeMoveLockAttach()
-            if disableDirMovRehookConn then disableDirMovRehookConn:Disconnect() end
-            disableDirMovRehookConn = workspace.DescendantAdded:Connect(function(d)
-                if d.Name == "SpeedMultipliers" and getgenv()._disableDirMovementEnabled then
-                    removeMoveLockAttach()
-                end
-            end)
-        else
-            if disableDirMovConn then disableDirMovConn:Disconnect(); disableDirMovConn = nil end
-            if disableDirMovRehookConn then disableDirMovRehookConn:Disconnect(); disableDirMovRehookConn = nil end
-        end
-    end,
-})
-stamMain:AddToggle("InfStamina", {
-    Title = "Inf Stamina", Default = false, Flag = "InfStamina",
-    Callback = function(v) saveSprintDefault("StaminaLoss"); setInfStamina(v) end,
-})
-stamMain:AddToggle("NoStaminaPenalty", {
-    Title = "No Stamina Cooldown", Default = false, Flag = "NoStaminaPenalty",
-    Callback = function(v)
-        getgenv().VX_NoStaminaPenalty = v
-        if v then
-            if noStaminaPenaltyConn then return end
-            noStaminaPenaltyConn = RunService.Heartbeat:Connect(function()
-                if not getgenv().VX_NoStaminaPenalty then return end
-                local c = LocalPlayer.Character; if not c then return end
-                local m = getSprintModule()
-                if m then m.timeUntilStaminaRecovers = 0 end
-                if c:GetAttribute("StaminaPenaltyActive") then c:SetAttribute("StaminaPenaltyActive", nil) end
-            end)
-        elseif noStaminaPenaltyConn then
-            noStaminaPenaltyConn:Disconnect()
-            noStaminaPenaltyConn = nil
-        end
-    end,
-})
-
-local stamStats = Tabs.Stamina:AddSection("Custom Stats")
-local function statToggle(id, name, statKey)
-    stamStats:AddToggle("Enable"..statKey, {
-        Title = "Enable "..name, Default = false, Flag = "Enable"..statKey,
-        Callback = function(v)
-            if v then saveSprintDefault(statKey) end
-            getgenv().StaminaToggles[statKey] = v
-            local m = getSprintModule()
-            if not v and m and getgenv().SprintDefaults[statKey] ~= nil then
-                m[statKey] = getgenv().SprintDefaults[statKey]
+local stamMain = Tabs.Stamina:CreateSection({ name = "Stamina" })
+stamMain:CreateToggle({ name = "Auto Unsprint", value = false, callback = function(v) getgenv().SM_Enabled = v end })
+stamMain:CreateSlider({ name = "Unsprint at Stamina", range = {1, 100}, value = 10, callback = function(v) getgenv().SM_Threshold = v end })
+stamMain:CreateToggle({ name = "Keep Directional Speed", value = false, callback = function(v)
+    if keepDirSpeedConn then keepDirSpeedConn:Disconnect(); keepDirSpeedConn = nil end
+    if v then
+        keepDirSpeedConn = RunService.Heartbeat:Connect(function()
+            local sm = workspace:FindFirstChild("SpeedMultipliers", true)
+            local dm = sm and sm:FindFirstChild("DirectionalMovement")
+            if dm and dm:IsA("NumberValue") then dm.Value = 1 end
+        end)
+    end
+end })
+stamMain:CreateToggle({ name = "Remove Movement Lock", value = false, callback = function(v)
+    getgenv()._disableDirMovementEnabled = v
+    if v then
+        removeMoveLockAttach()
+        if disableDirMovRehookConn then disableDirMovRehookConn:Disconnect() end
+        disableDirMovRehookConn = workspace.DescendantAdded:Connect(function(d)
+            if d.Name == "SpeedMultipliers" and getgenv()._disableDirMovementEnabled then
+                removeMoveLockAttach()
             end
-        end,
-    })
+        end)
+    else
+        if disableDirMovConn then disableDirMovConn:Disconnect(); disableDirMovConn = nil end
+        if disableDirMovRehookConn then disableDirMovRehookConn:Disconnect(); disableDirMovRehookConn = nil end
+    end
+end })
+stamMain:CreateToggle({ name = "Inf Stamina", value = false, callback = function(v)
+    saveSprintDefault("StaminaLoss")
+    setInfStamina(v)
+end })
+stamMain:CreateToggle({ name = "No Stamina Cooldown", value = false, callback = function(v)
+    getgenv().VX_NoStaminaPenalty = v
+    if v then
+        if noStaminaPenaltyConn then return end
+        noStaminaPenaltyConn = RunService.Heartbeat:Connect(function()
+            if not getgenv().VX_NoStaminaPenalty then return end
+            local c = LocalPlayer.Character; if not c then return end
+            local m = getSprintModule()
+            if m then m.timeUntilStaminaRecovers = 0 end
+            if c:GetAttribute("StaminaPenaltyActive") then c:SetAttribute("StaminaPenaltyActive", nil) end
+        end)
+    elseif noStaminaPenaltyConn then
+        noStaminaPenaltyConn:Disconnect(); noStaminaPenaltyConn = nil
+    end
+end })
+
+local stamStats = Tabs.Stamina:CreateSection({ name = "Custom Stats" })
+local function statToggle(name, statKey)
+    stamStats:CreateToggle({ name = "Enable " .. name, value = false, callback = function(v)
+        if v then saveSprintDefault(statKey) end
+        getgenv().StaminaToggles[statKey] = v
+        local m = getSprintModule()
+        if not v and m and getgenv().SprintDefaults[statKey] ~= nil then
+            m[statKey] = getgenv().SprintDefaults[statKey]
+        end
+    end })
 end
-statToggle("MaxStamina", "Max Stamina", "MaxStamina")
-stamStats:AddSlider("MaxStaminaValue", {
-    Title = "Max Stamina Value", Min = 0, Max = 300, Default = 100, Rounding = 0, Flag = "MaxStaminaValue",
-    Callback = function(v) getgenv().StaminaStats.MaxStamina = v end,
-})
-statToggle("MinStamina", "Min Stamina", "MinStamina")
-stamStats:AddSlider("MinStaminaValue", {
-    Title = "Min Stamina Value", Min = 0, Max = 300, Default = 0, Rounding = 0, Flag = "MinStaminaValue",
-    Callback = function(v) getgenv().StaminaStats.MinStamina = v end,
-})
-statToggle("StaminaGain", "Stamina Gain", "StaminaGain")
-stamStats:AddSlider("StaminaGainValue", {
-    Title = "Stamina Gain Value", Min = 0, Max = 300, Default = 20, Rounding = 0, Flag = "StaminaGainValue",
-    Callback = function(v) getgenv().StaminaStats.StaminaGain = v end,
-})
-statToggle("StaminaLoss", "Stamina Loss", "StaminaLoss")
-stamStats:AddSlider("StaminaLossValue", {
-    Title = "Stamina Loss Value", Min = 0, Max = 300, Default = 10, Rounding = 0, Flag = "StaminaLossValue",
-    Callback = function(v) getgenv().StaminaStats.StaminaLoss = v end,
-})
+statToggle("Max Stamina", "MaxStamina")
+stamStats:CreateSlider({ name = "Max Stamina Value", range = {0, 300}, value = 100, callback = function(v) getgenv().StaminaStats.MaxStamina = v end })
+statToggle("Min Stamina", "MinStamina")
+stamStats:CreateSlider({ name = "Min Stamina Value", range = {0, 300}, value = 0, callback = function(v) getgenv().StaminaStats.MinStamina = v end })
+statToggle("Stamina Gain", "StaminaGain")
+stamStats:CreateSlider({ name = "Stamina Gain Value", range = {0, 300}, value = 20, callback = function(v) getgenv().StaminaStats.StaminaGain = v end })
+statToggle("Stamina Loss", "StaminaLoss")
+stamStats:CreateSlider({ name = "Stamina Loss Value", range = {0, 300}, value = 10, callback = function(v) getgenv().StaminaStats.StaminaLoss = v end })
 
 -- ============================================================
 -- AUTO BLOCK TAB
 -- ============================================================
-local abMain = Tabs.AutoBlock:AddSection("Auto Block")
-abMain:AddToggle("AutoBlock", {
-    Title = "Auto Block", Default = false, Flag = "AutoBlock",
-    Callback = function(v) setAutoBlock(v) end,
-})
-abMain:AddDropdown("BlockMode", {
-    Title = "Block Ability", Values = { "Guest 1337", "007n7" }, Default = "Guest 1337",
-    Flag = "BlockMode",
-    Callback = function(v) _G.BlockMode = v end,
+local abMain = Tabs.AutoBlock:CreateSection({ name = "Auto Block" })
+abMain:CreateToggle({ name = "Auto Block", value = false, callback = function(v) setAutoBlock(v) end })
+abMain:CreateDropdown({
+    name = "Block Ability",
+    options = { "Guest 1337", "007n7" },
+    value = "Guest 1337",
+    callback = function(v) _G.BlockMode = v end,
 })
 
-local abHitbox = Tabs.AutoBlock:AddSection("Hitbox Visual")
-abHitbox:AddToggle("ShowHitboxVisual", {
-    Title = "Show Hitbox Visual", Default = true, Flag = "ShowHitboxVisual",
-    Callback = function(v) Settings.ShowHitboxVisual = v end,
-})
-abHitbox:AddSlider("HitboxLength", {
-    Title = "Hitbox Length", Min = 6, Max = 20, Default = 9, Rounding = 0, Flag = "HitboxLength",
-    Callback = function(v) Settings.HitboxLength = v end,
-})
-abHitbox:AddSlider("HitboxWidth", {
-    Title = "Hitbox Width", Min = 4, Max = 20, Default = 6, Rounding = 0, Flag = "HitboxWidth",
-    Callback = function(v) Settings.HitboxWidth = v end,
-})
-abHitbox:AddSlider("HitboxHeight", {
-    Title = "Hitbox Height", Min = 4, Max = 20, Default = 7, Rounding = 0, Flag = "HitboxHeight",
-    Callback = function(v) Settings.HitboxHeight = v end,
-})
-abHitbox:AddSlider("HitboxTransparency", {
-    Title = "Hitbox Transparency", Min = 0, Max = 1, Default = 0.45, Rounding = 2, Flag = "HitboxTransparency",
-    Callback = function(v) Settings.HitboxTransparency = v end,
-})
-abHitbox:AddSlider("OutlineTransparency", {
-    Title = "Outline Transparency", Min = 0, Max = 1, Default = 0.4, Rounding = 2, Flag = "OutlineTransparency",
-    Callback = function(v) Settings.OutlineTransparency = v end,
-})
-abHitbox:AddSlider("BlockCooldown", {
-    Title = "Block Cooldown (s)", Min = 0.01, Max = 0.5, Default = 0.02, Rounding = 2, Flag = "BlockCooldown",
-    Callback = function(v) Settings.BlockCooldown = v end,
+local abHitbox = Tabs.AutoBlock:CreateSection({ name = "Hitbox Visual" })
+abHitbox:CreateToggle({ name = "Show Hitbox Visual", value = true, callback = function(v) Settings.ShowHitboxVisual = v end })
+abHitbox:CreateSlider({ name = "Hitbox Length", range = {6, 20}, value = 9, callback = function(v) Settings.HitboxLength = v end })
+abHitbox:CreateSlider({ name = "Hitbox Width", range = {4, 20}, value = 6, callback = function(v) Settings.HitboxWidth = v end })
+abHitbox:CreateSlider({ name = "Hitbox Height", range = {4, 20}, value = 7, callback = function(v) Settings.HitboxHeight = v end })
+abHitbox:CreateSlider({ name = "Hitbox Transparency", range = {0, 1}, value = 0.45, callback = function(v) Settings.HitboxTransparency = v end })
+abHitbox:CreateSlider({ name = "Outline Transparency", range = {0, 1}, value = 0.4, callback = function(v) Settings.OutlineTransparency = v end })
+
+local abSpeed = Tabs.AutoBlock:CreateSection({ name = "Speed" })
+abSpeed:CreateSlider({
+    name = "Block Cooldown (×0.01s)",
+    range = {1, 50},
+    value = 2,
+    suffix = " ×0.01s",
+    callback = function(v) Settings.BlockCooldown = v * 0.01 end,
 })
 
 -- ============================================================
 -- SURVIVAL TAB
 -- ============================================================
-local survVeer = Tabs.Survival:AddSection("Veeronica")
-survVeer:AddToggle("VeerAutoTrick", {
-    Title = "Auto Trick", Default = false, Flag = "VeerAutoTrick",
-    Callback = function(v) if v then VeerATStart() else VeerATStop() end end,
-})
+local survVeer = Tabs.Survival:CreateSection({ name = "Veeronica" })
+survVeer:CreateToggle({ name = "Auto Trick", value = false, callback = function(v)
+    if v then VeerATStart() else VeerATStop() end
+end })
 
-local survShad = Tabs.Survival:AddSection("Shedletsky")
-survShad:AddToggle("ShadAutoSlash", {
-    Title = "Auto Slash", Default = false, Flag = "ShadAutoSlash",
-    Callback = function(v) ShadAutoSlash.Enabled = v; ShadAutoSlash_FUNC() end,
-})
-survShad:AddSlider("ShadSlashDelay", {
-    Title = "Slash Delay", Min = 0.05, Max = 1, Default = 0.1, Rounding = 2, Flag = "ShadSlashDelay",
-    Callback = function(v)
-        ShadAutoSlash.Delay = v
-        if ShadAutoSlash.Enabled then ShadAutoSlash_FUNC() end
-    end,
-})
-survShad:AddSlider("ShadSlashDist", {
-    Title = "Slash Distance", Min = 3, Max = 30, Default = 10, Rounding = 1, Flag = "ShadSlashDist",
-    Callback = function(v) ShadAutoSlash.Distance = v end,
-})
+local survShad = Tabs.Survival:CreateSection({ name = "Shedletsky" })
+survShad:CreateToggle({ name = "Auto Slash", value = false, callback = function(v)
+    ShadAutoSlash.Enabled = v; ShadAutoSlash_FUNC()
+end })
+survShad:CreateSlider({ name = "Slash Delay", range = {0.05, 1}, value = 0.1, callback = function(v)
+    ShadAutoSlash.Delay = v
+    if ShadAutoSlash.Enabled then ShadAutoSlash_FUNC() end
+end })
+survShad:CreateSlider({ name = "Slash Distance", range = {3, 30}, value = 10, callback = function(v) ShadAutoSlash.Distance = v end })
 
-local survHDT = Tabs.Survival:AddSection("HDT")
-survHDT:AddToggle("HDTEnabled", {
-    Title = "HDT Enabled", Default = false, Flag = "HDTEnabled",
-    Callback = function(v)
-        HDT.enabled = v
-        if v then HDT_StartWatcher() else HDT_StopWatcher() end
-    end,
-})
-survHDT:AddSlider("HDTSpeed", {
-    Title = "HDT Speed", Min = 20, Max = 100, Default = 40, Rounding = 0, Flag = "HDTSpeed",
-    Callback = function(v) HDT.speed = v end,
-})
-survHDT:AddSlider("HDTDelay", {
-    Title = "HDT Delay", Min = 0, Max = 0.5, Default = 0.05, Rounding = 2, Flag = "HDTDelay",
-    Callback = function(v) HDT.delay = v end,
-})
-survHDT:AddSlider("HDTDuration", {
-    Title = "HDT Duration", Min = 0.2, Max = 2, Default = 0.6, Rounding = 2, Flag = "HDTDuration",
-    Callback = function(v) HDT.duration = v end,
-})
-survHDT:AddButton({
-    Title = "Test HDT (manual dash)",
-    Callback = function()
-        local k = HDT_NearestKiller()
-        if k and not HDT.debounce then HDT_Dash(k) else notify("No killer or already dashing", 2) end
-    end,
-})
+local survHDT = Tabs.Survival:CreateSection({ name = "HDT" })
+survHDT:CreateToggle({ name = "HDT Enabled", value = false, callback = function(v)
+    HDT.enabled = v
+    if v then HDT_StartWatcher() else HDT_StopWatcher() end
+end })
+survHDT:CreateSlider({ name = "HDT Speed", range = {20, 100}, value = 40, callback = function(v) HDT.speed = v end })
+survHDT:CreateSlider({ name = "HDT Delay", range = {0, 0.5}, value = 0.05, callback = function(v) HDT.delay = v end })
+survHDT:CreateSlider({ name = "HDT Duration", range = {0.2, 2}, value = 0.6, callback = function(v) HDT.duration = v end })
+survHDT:CreateButton({ name = "Test HDT (Manual Dash)", callback = function()
+    local k = HDT_NearestKiller()
+    if k and not HDT.debounce then HDT_Dash(k) end
+end })
 
-local survMisc = Tabs.Survival:AddSection("Misc")
-survMisc:AddToggle("Fullbright", {
-    Title = "Full Bright", Default = false, Flag = "Fullbright",
-    Callback = function(v) setFullbright(v) end,
-})
-survMisc:AddToggle("AutoOptimize", {
-    Title = "Auto Optimize", Default = false, Flag = "AutoOptimize",
-    Callback = function(v)
-        Settings.AutoOptimize = v
-        if v then startAutoOpt() else stopAutoOpt() end
-    end,
-})
+local survMisc = Tabs.Survival:CreateSection({ name = "Misc" })
+survMisc:CreateToggle({ name = "Full Bright", value = false, callback = function(v) setFullbright(v) end })
+survMisc:CreateToggle({ name = "Auto Optimize", value = false, callback = function(v)
+    Settings.AutoOptimize = v
+    if v then startAutoOpt() else stopAutoOpt() end
+end })
 
 -- ============================================================
 -- AIMBOT TAB
 -- ============================================================
-local aimPunch = Tabs.Aimbot:AddSection("Auto Punch")
-aimPunch:AddToggle("AutoPunch", {
-    Title = "Auto Punch", Default = false, Flag = "AutoPunch",
-    Callback = function(v) CONFIG.AutoPunch = v end,
-})
-aimPunch:AddSlider("PunchSmooth", {
-    Title = "Punch Tracking Smoothness", Min = 1, Max = 100, Default = 80, Rounding = 0, Flag = "PunchSmooth",
-    Callback = function(v) CONFIG.AutoPunchAccuracy = v end,
-})
+local aimPunch = Tabs.Aimbot:CreateSection({ name = "Auto Punch" })
+aimPunch:CreateToggle({ name = "Auto Punch", value = false, callback = function(v) CONFIG.AutoPunch = v end })
+aimPunch:CreateSlider({ name = "Punch Tracking Smoothness", range = {1, 100}, value = 80, callback = function(v) CONFIG.AutoPunchAccuracy = v end })
 
-local aimGH = Tabs.Aimbot:AddSection("Aimbot")
-aimGH:AddToggle("GHAimbotEnabled", {
-    Title = "Enable Aimbot", Default = false, Flag = "GHAimbotEnabled",
-    Callback = function(v)
-        Settings.GlobalAimbotEnabled = v
-        if v then GH_Aimbot_Start() else GH_Aimbot_Stop() end
-    end,
-})
-aimGH:AddDropdown("GHAimbotChars", {
-    Title = "Aimbot Characters",
-    Values = { "Guest1337", "Shedlekey", "TwoTime", "Chance", "Pizza", "JaneDoe" },
-    Multi = true, Default = {}, Flag = "GHAimbotChars",
-    Callback = function(v)
-        local list = {}
-        for name, selected in pairs(v) do
-            if selected then table.insert(list, name) end
-        end
+local aimGH = Tabs.Aimbot:CreateSection({ name = "Aimbot" })
+aimGH:CreateToggle({ name = "Enable Aimbot", value = false, callback = function(v)
+    Settings.GlobalAimbotEnabled = v
+    if v then GH_Aimbot_Start() else GH_Aimbot_Stop() end
+end })
+aimGH:CreateDropdown({
+    name = "Aimbot Characters",
+    multiSelect = true,
+    options = { "Guest1337", "Shedlekey", "TwoTime", "Chance", "Pizza", "JaneDoe" },
+    value = {},
+    callback = function(list)
         GH_Aimbot.Selected = list
         GH_Aimbot_ApplySelection()
     end,
 })
-aimGH:AddDropdown("GHAimbotMode", {
-    Title = "Aimbot Mode", Values = { "Character Lock", "Char + Cam Lock" },
-    Default = "Character Lock", Flag = "GHAimbotMode",
-    Callback = function(v) Settings.GlobalAimbotMode = v; GH_Aimbot.GlobalMode = v end,
+aimGH:CreateDropdown({
+    name = "Aimbot Mode",
+    options = { "Character Lock", "Char + Cam Lock" },
+    value = "Character Lock",
+    callback = function(v) Settings.GlobalAimbotMode = v; GH_Aimbot.GlobalMode = v end,
 })
-aimGH:AddSlider("GHAimbotChanceDelay", {
-    Title = "Chance Delay", Min = 0, Max = 2, Default = 0.3, Rounding = 2, Flag = "GHAimbotChanceDelay",
-    Callback = function(v) Settings.AimbotGH_Chance_Delay = v end,
-})
-aimGH:AddToggle("GHAimbotChanceFreeze", {
-    Title = "Chance Freeze Char", Default = false, Flag = "GHAimbotChanceFreeze",
-    Callback = function(v) Settings.AimbotGH_Chance_FreezeChar = v end,
-})
+aimGH:CreateSlider({ name = "Chance Delay", range = {0, 2}, value = 0.3, callback = function(v) Settings.AimbotGH_Chance_Delay = v end })
+aimGH:CreateToggle({ name = "Chance Freeze Char", value = false, callback = function(v) Settings.AimbotGH_Chance_FreezeChar = v end })
 
-local aimSilent = Tabs.Aimbot:AddSection("Silent Aim")
-aimSilent:AddToggle("SilentCrystal", {
-    Title = "Crystal Pinch", Default = false, Flag = "SilentCrystal",
-    Callback = function(v) Silent_EnableCrystal(v) end,
-})
-aimSilent:AddToggle("SilentDusk", {
-    Title = "Dusekkar", Default = false, Flag = "SilentDusk",
-    Callback = function(v) Silent_EnableDusk(v) end,
-})
-aimSilent:AddSlider("CrystalPred", {
-    Title = "Crystal Predict", Min = 0, Max = 10, Default = 2.5, Rounding = 1, Flag = "CrystalPred",
-    Callback = function(v) Silent.crystalPred = v end,
-})
-aimSilent:AddSlider("CrystalY", {
-    Title = "Crystal Y", Min = 0, Max = 5, Default = 1.5, Rounding = 1, Flag = "CrystalY",
-    Callback = function(v) Silent.crystalY = v end,
-})
-aimSilent:AddSlider("DuskPred", {
-    Title = "Dusekkar Predict", Min = 0, Max = 5, Default = 0.5, Rounding = 1, Flag = "DuskPred",
-    Callback = function(v) Silent.duskPred = v end,
-})
+local aimSilent = Tabs.Aimbot:CreateSection({ name = "Silent Aim" })
+aimSilent:CreateToggle({ name = "Crystal Pinch", value = false, callback = function(v) Silent_EnableCrystal(v) end })
+aimSilent:CreateToggle({ name = "Dusekkar", value = false, callback = function(v) Silent_EnableDusk(v) end })
+aimSilent:CreateSlider({ name = "Crystal Predict", range = {0, 10}, value = 2.5, callback = function(v) Silent.crystalPred = v end })
+aimSilent:CreateSlider({ name = "Crystal Y", range = {0, 5}, value = 1.5, callback = function(v) Silent.crystalY = v end })
+aimSilent:CreateSlider({ name = "Dusekkar Predict", range = {0, 5}, value = 0.5, callback = function(v) Silent.duskPred = v end })
 
-local aimChance = Tabs.Aimbot:AddSection("Chance Aim")
-aimChance:AddDropdown("AimMethod", {
-    Title = "Aim Method",
-    Values = { "HumanoidRoot Lock", "HumanoidRoot Lock + Camera Lock" },
-    Default = "HumanoidRoot Lock", Flag = "AimMethod",
-    Callback = function(v) CONFIG.Shoot_Aim_helper_method = v end,
+local aimChance = Tabs.Aimbot:CreateSection({ name = "Chance Aim" })
+aimChance:CreateDropdown({
+    name = "Aim Method",
+    options = { "HumanoidRoot Lock", "HumanoidRoot Lock + Camera Lock" },
+    value = "HumanoidRoot Lock",
+    callback = function(v) CONFIG.Shoot_Aim_helper_method = v end,
 })
-aimChance:AddToggle("ShootAimHelper", {
-    Title = "Shoot Aim Helper", Default = false, Flag = "ShootAimHelper",
-    Callback = function(v) CONFIG.Shoot_Aim_helper = v; SetupShootAimHelper() end,
-})
-aimChance:AddSlider("AimLockTime", {
-    Title = "Lock Aim (seconds)", Min = 1, Max = 2, Default = 1.6, Rounding = 1, Flag = "AimLockTime",
-    Callback = function(v) CONFIG.Shoot_Aim_helper_look_loock = v end,
-})
-aimChance:AddToggle("Shoot360Spin", {
-    Title = "Shoot 360 Spin", Default = false, Flag = "Shoot360Spin",
-    Callback = function(v) CONFIG.Shoot_360_Spin = v end,
-})
-aimChance:AddToggle("AutoCoinFlip", {
-    Title = "Auto Coin Flip", Default = false, Flag = "AutoCoinFlip",
-    Callback = function(v) CONFIG.AutoCoinFlip = v; SetupAutoCoinFlip() end,
-})
+aimChance:CreateToggle({ name = "Shoot Aim Helper", value = false, callback = function(v) CONFIG.Shoot_Aim_helper = v; SetupShootAimHelper() end })
+aimChance:CreateSlider({ name = "Lock Aim (seconds)", range = {1, 2}, value = 1.6, callback = function(v) CONFIG.Shoot_Aim_helper_look_loock = v end })
+aimChance:CreateToggle({ name = "Shoot 360 Spin", value = false, callback = function(v) CONFIG.Shoot_360_Spin = v end })
+aimChance:CreateToggle({ name = "Auto Coin Flip", value = false, callback = function(v) CONFIG.AutoCoinFlip = v; SetupAutoCoinFlip() end })
 
 -- ============================================================
 -- KILLER TAB
 -- ============================================================
-local killerVR = Tabs.Killer:AddSection("Void Rush (Noli)")
-killerVR:AddToggle("VoidRushControl", {
-    Title = "Void Rush Control", Default = false, Flag = "VoidRushControl",
-    Callback = function(v) setVoidRushControl(v) end,
-})
-killerVR:AddSlider("NoliTurnMult", {
-    Title = "Noli Turn Mult", Min = 100, Max = 5000, Default = 1000, Rounding = 0, Flag = "NoliTurnMult",
-    Callback = function(v)
-        CONFIG.NoliTurnMult = v
-        if CONFIG.VoidRushControl then ApplyVoidRushControl() end
-    end,
-})
-killerVR:AddSlider("NoliTurnSpeed", {
-    Title = "Noli Turn Speed", Min = 1000, Max = 50000, Default = 10000, Rounding = 0, Flag = "NoliTurnSpeed",
-    Callback = function(v)
-        CONFIG.NoliTurnSpeed = v
-        if CONFIG.VoidRushControl then ApplyVoidRushControl() end
-    end,
-})
+local killerVR = Tabs.Killer:CreateSection({ name = "Void Rush (Noli)" })
+killerVR:CreateToggle({ name = "Void Rush Control", value = false, callback = function(v) setVoidRushControl(v) end })
+killerVR:CreateSlider({ name = "Noli Turn Mult", range = {100, 5000}, value = 1000, callback = function(v)
+    CONFIG.NoliTurnMult = v
+    if CONFIG.VoidRushControl then ApplyVoidRushControl() end
+end })
+killerVR:CreateSlider({ name = "Noli Turn Speed", range = {1000, 50000}, value = 10000, callback = function(v)
+    CONFIG.NoliTurnSpeed = v
+    if CONFIG.VoidRushControl then ApplyVoidRushControl() end
+end })
 
 -- ============================================================
 -- BACKSTAB TAB
 -- ============================================================
-local bsMain = Tabs.Backstab:AddSection("Backstab")
-bsMain:AddToggle("BsEnabled", {
-    Title = "Enable Auto Backstab", Default = false, Flag = "BsEnabled",
-    Callback = function(v) bsEnabled = v end,
-})
-bsMain:AddToggle("BsDashstab", {
-    Title = "Enable Dashstab", Default = false, Flag = "BsDashstab",
-    Callback = function(v) bsDashstabEnabled = v end,
-})
+local bsMain = Tabs.Backstab:CreateSection({ name = "Backstab" })
+bsMain:CreateToggle({ name = "Enable Auto Backstab", value = false, callback = function(v) bsEnabled = v end })
+bsMain:CreateToggle({ name = "Enable Dashstab", value = false, callback = function(v) bsDashstabEnabled = v end })
 
-local bsAuto = Tabs.Backstab:AddSection("Auto Studs")
-bsAuto:AddToggle("BsAutoStuds", {
-    Title = "Auto Studs", Default = false, Flag = "BsAutoStuds",
-    Callback = function(v) bsAutoStuds = v end,
-})
-bsAuto:AddToggle("BsDetectPing", {
-    Title = "Detect Ping", Default = false, Flag = "BsDetectPing",
-    Callback = function(v) bsDetectPing = v end,
-})
-bsAuto:AddToggle("BsMoreDirect", {
-    Title = "More Direct", Default = false, Flag = "BsMoreDirect",
-    Callback = function(v) bsMoreDirect = v end,
-})
-bsAuto:AddToggle("BsDistCheck", {
-    Title = "Distance Check", Default = false, Flag = "BsDistCheck",
-    Callback = function(v) bsDistCheck = v end,
-})
+local bsAuto = Tabs.Backstab:CreateSection({ name = "Auto Studs" })
+bsAuto:CreateToggle({ name = "Auto Studs", value = false, callback = function(v) bsAutoStuds = v end })
+bsAuto:CreateToggle({ name = "Detect Ping", value = false, callback = function(v) bsDetectPing = v end })
+bsAuto:CreateToggle({ name = "More Direct", value = false, callback = function(v) bsMoreDirect = v end })
+bsAuto:CreateToggle({ name = "Distance Check", value = false, callback = function(v) bsDistCheck = v end })
 
-local bsSet = Tabs.Backstab:AddSection("Settings")
-bsSet:AddSlider("BsDistStuds", {
-    Title = "Distance Check Studs", Min = 1, Max = 20, Default = 7, Rounding = 1, Flag = "BsDistStuds",
-    Callback = function(v) bsDistCheckStuds = v end,
-})
-bsSet:AddSlider("BsStartDelay", {
-    Title = "Start Delay", Min = 0, Max = 1, Default = 0.05, Rounding = 2, Flag = "BsStartDelay",
-    Callback = function(v) bsStartDelay = v end,
-})
-bsSet:AddSlider("BsDuration", {
-    Title = "Duration", Min = 0.05, Max = 1, Default = 0.2, Rounding = 2, Flag = "BsDuration",
-    Callback = function(v) bsDuration = v end,
-})
-bsSet:AddSlider("BsBehindStuds", {
-    Title = "Behind Studs", Min = 1, Max = 10, Default = 4, Rounding = 1, Flag = "BsBehindStuds",
-    Callback = function(v) bsBehindStuds = v end,
-})
-bsSet:AddSlider("BsAutoStand", {
-    Title = "Auto Stand Studs", Min = 1, Max = 10, Default = 5.5, Rounding = 1, Flag = "BsAutoStand",
-    Callback = function(v) bsAutoStandStuds = v end,
-})
-bsSet:AddSlider("BsAutoRun", {
-    Title = "Auto Run Studs", Min = 1, Max = 10, Default = 3.4, Rounding = 1, Flag = "BsAutoRun",
-    Callback = function(v) bsAutoRunStuds = v end,
-})
+local bsSet = Tabs.Backstab:CreateSection({ name = "Settings" })
+bsSet:CreateSlider({ name = "Distance Check Studs", range = {1, 20}, value = 7, callback = function(v) bsDistCheckStuds = v end })
+bsSet:CreateSlider({ name = "Start Delay", range = {0, 1}, value = 0.05, callback = function(v) bsStartDelay = v end })
+bsSet:CreateSlider({ name = "Duration", range = {0.05, 1}, value = 0.2, callback = function(v) bsDuration = v end })
+bsSet:CreateSlider({ name = "Behind Studs", range = {1, 10}, value = 4, callback = function(v) bsBehindStuds = v end })
+bsSet:CreateSlider({ name = "Auto Stand Studs", range = {1, 10}, value = 5.5, callback = function(v) bsAutoStandStuds = v end })
+bsSet:CreateSlider({ name = "Auto Run Studs", range = {1, 10}, value = 3.4, callback = function(v) bsAutoRunStuds = v end })
 
 -- ============================================================
 -- CONFIG TAB
 -- ============================================================
-SaveManager:SetLibrary(Fluent)
-SaveManager:IgnoreThemeSettings()
-SaveManager:SetIgnoreIndexes({ "ConfigName", "ConfigList" })
-SaveManager:SetFolder("Plantsaken")
+local cfgDebug = Tabs.Config:CreateSection({ name = "Debug" })
+cfgDebug:CreateToggle({ name = "Debug Log", value = true, callback = function(v) CONFIG.DEBUG = v end })
 
-local function remember(name)
-    writefile(SaveManager.Folder .. "/settings/autoload.txt", name)
-end
-
-local cfgSave = Tabs.Config:AddSection("Save")
-local cfgNameInput = cfgSave:AddInput("ConfigName", {
-    Title = "Config name", Placeholder = "my config",
-})
-local cfgList
-
-local function refreshConfigList()
-    if cfgList then cfgList:SetValues(SaveManager:RefreshConfigList()) end
-end
-
-cfgSave:AddButton({
-    Title = "Save current settings",
-    Callback = function()
-        local name = cfgNameInput.Value
-        if name:gsub("%s", "") == "" then return notify("Type a name first") end
-        local ok, err = SaveManager:Save(name)
-        if not ok then return notify("Save failed: " .. tostring(err)) end
-        remember(name)
-        refreshConfigList()
-        if cfgList then cfgList:SetValue(name) end
-        notify("Saved " .. name)
-    end,
-})
-
-local cfgLoad = Tabs.Config:AddSection("Load")
-cfgList = cfgLoad:AddDropdown("ConfigList", {
-    Title = "Your configs", Values = SaveManager:RefreshConfigList(), AllowNull = true,
-})
-
-cfgLoad:AddButton({
-    Title = "Load selected",
-    Callback = function()
-        local name = cfgList.Value
-        if not name then return notify("Pick a config first") end
-        local ok, err = SaveManager:Load(name)
-        if not ok then return notify("Load failed: " .. tostring(err)) end
-        remember(name)
-        notify("Loaded " .. name)
-    end,
-})
-
-cfgLoad:AddButton({ Title = "Refresh list", Callback = refreshConfigList })
-
-local cfgDebug = Tabs.Config:AddSection("Debug")
-cfgDebug:AddToggle("DebugLog", {
-    Title = "Debug Log", Default = true, Flag = "DebugLog",
-    Callback = function(v) CONFIG.DEBUG = v end,
-})
-
--- Executor check
-local function checkExecutor()
+local cfgExec = Tabs.Config:CreateSection({ name = "Executor" })
+do
     local exName, exVersion
     local identify = identifyexecutor or getexecutorname
     if identify then
@@ -3066,208 +2690,61 @@ local function checkExecutor()
         if value then found += 1 else table.insert(missing, fkey) end
     end
     table.sort(missing)
-    if not exName and found == 0 then return "No executor detected", nil, missing end
     local pct = math.floor(found / total * 100)
-    local title = tostring(exName or "Unknown executor") .. " " .. tostring(exVersion or "")
-    return title .. " (" .. pct .. "% of checks)", pct, missing
+    local title = (tostring(exName or "Unknown executor") .. " " .. tostring(exVersion or "") .. " (" .. pct .. "% of checks)")
+    cfgExec:CreateText({ name = "Status", text = title })
+    if #missing > 0 then
+        cfgExec:CreateText({ name = "Missing", text = table.concat(missing, ", ") })
+    end
 end
-local execSummary, execPercent, execMissing = checkExecutor()
 
-local cfgExec = Tabs.Config:AddSection("Executor")
-cfgExec:AddParagraph({ Title = "Status", Content = execSummary })
+local cfgActions = Tabs.Config:CreateSection({ name = "Actions" })
+cfgActions:CreateButton({ name = "Unload UI", callback = function() window:Unload() end })
+cfgActions:CreateButton({ name = "Reset via Config", description = "Delete saved settings and reload", callback = function()
+    if writefile and isfile then
+        pcall(function()
+            local path = "Plantsaken/settings.json"
+            if isfile(path) then
+                writefile(path, "{}")
+                window:Notify({ title = "Plantsaken", content = "Config cleared. Reload the script.", duration = 4 })
+            end
+        end)
+    end
+end })
 
 -- ============================================================
 -- CONSOLE TAB
 -- ============================================================
-local conMain = Tabs.Console:AddSection("Logs")
-conMain:AddButton({
-    Title = "Show Recent Logs (last 10)",
-    Callback = function()
-        local count = math.min(10, #logs)
-        for i = #logs - count + 1, #logs do
-            if logs[i] then Fluent:Notify({ Title = "Log", Content = logs[i], Duration = 4 }) end
-        end
-    end,
-})
-conMain:AddButton({
-    Title = "Copy All Logs to Clipboard",
-    Callback = function()
-        if setclipboard then
-            setclipboard(table.concat(logs, "\n"))
-            notify("Logs copied", 2)
-        else
-            notify("setclipboard unavailable", 3)
-        end
-    end,
-})
-conMain:AddButton({
-    Title = "Clear Logs",
-    Callback = function()
-        table.clear(logs)
-        notify("Logs cleared", 2)
-    end,
-})
-
--- ============================================================
--- GREEN THEME (from user snippet)
--- ============================================================
-local function paint(object)
-    local properties = {}
-    if object:IsA("GuiObject") then table.insert(properties, "BackgroundColor3") end
-    if object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox") then
-        table.insert(properties, "TextColor3")
-    end
-    if object:IsA("ImageLabel") or object:IsA("ImageButton") then table.insert(properties, "ImageColor3") end
-    if object:IsA("ScrollingFrame") then table.insert(properties, "ScrollBarImageColor3") end
-    if object:IsA("UIStroke") then table.insert(properties, "Color") end
-
-    for _, property in ipairs(properties) do
-        local function swap()
-            if object[property] == DEFAULT_ACCENT then
-                object[property] = GREEN
-            end
-        end
-        swap()
-        object:GetPropertyChangedSignal(property):Connect(swap)
-    end
+local conSection = Tabs.Console:CreateSection({ name = "Logs" })
+consoleElement = conSection:CreateConsole({ name = "Log Output", height = 300, follow = true })
+-- Backfill existing logs
+for _, entry in ipairs(logs) do
+    pcall(function() consoleElement:Append(entry) end)
 end
 
-for _, object in ipairs(Fluent.GUI:GetDescendants()) do paint(object) end
-Fluent.GUI.DescendantAdded:Connect(function(object)
-    task.defer(paint, object)
-end)
-
-local function lock(object, property, value)
-    object[property] = value
-    object:GetPropertyChangedSignal(property):Connect(function()
-        if object[property] ~= value then object[property] = value end
-    end)
-end
-
-local background = Window.AcrylicPaint.Frame.Background
-lock(background, "BackgroundColor3", DARK_GREEN)
-lock(background, "BackgroundTransparency", TRANSPARENCY)
-local gradient = background:FindFirstChildOfClass("UIGradient")
-if gradient then lock(gradient, "Color", ColorSequence.new(Color3.new(1, 1, 1))) end
-
--- ============================================================
--- REFINED TAB BUTTONS
--- ============================================================
-for _, label in ipairs(Fluent.GUI:GetDescendants()) do
-    local button = label.Parent
-    if label:IsA("TextLabel") and button:IsA("TextButton") then
-        label.Font = Enum.Font.GothamMedium
-        local corner = button:FindFirstChildOfClass("UICorner") or Instance.new("UICorner", button)
-        corner.CornerRadius = UDim.new(0, 9)
-
-        local stroke = Instance.new("UIStroke")
-        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-        stroke.Color = GREEN
-        stroke.Parent = button
-
-        local function update()
-            stroke.Transparency = button.BackgroundTransparency < 0.95 and 0.35 or 0.8
-        end
-        update()
-        button:GetPropertyChangedSignal("BackgroundTransparency"):Connect(update)
+Tabs.Console:CreateButton({ name = "Copy All Logs to Clipboard", callback = function()
+    if setclipboard then
+        setclipboard(table.concat(logs, "\n"))
+        window:Notify({ title = "Plantsaken", content = "Logs copied", duration = 2 })
+    else
+        window:Notify({ title = "Plantsaken", content = "setclipboard unavailable", duration = 3 })
     end
-end
+end })
 
--- ============================================================
--- ONLY "-" BUTTON
--- ============================================================
-local bar = Window.TitleBar
-bar.MinButton.Frame.Position = bar.CloseButton.Frame.Position
-bar.CloseButton.Frame.Visible = false
-bar.MaxButton.Frame.Visible = false
-
--- ============================================================
--- CIRCLE BUTTON WHEN MINIMIZED
--- ============================================================
-local parent = (gethui and gethui()) or Players.LocalPlayer:WaitForChild("PlayerGui")
-local old = parent:FindFirstChild("PlantsakenCircle")
-if old then old:Destroy() end
-
-local screen = Instance.new("ScreenGui")
-screen.Name = "PlantsakenCircle"
-screen.ResetOnSpawn = false
-screen.DisplayOrder = 999
-screen.Parent = parent
-
-local circle = Instance.new("TextButton")
-circle.Size = UDim2.fromOffset(56, 56)
-circle.Position = UDim2.new(0, 20, 0.5, -28)
-circle.BackgroundColor3 = GREEN
-circle.BackgroundTransparency = 0.2
-circle.Text = "🌱"
-circle.TextColor3 = Color3.new(1, 1, 1)
-circle.TextSize = 22
-circle.Font = Enum.Font.GothamBold
-circle.Visible = false
-circle.Parent = screen
-
-local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(1, 0)
-corner.Parent = circle
-
-local stroke = Instance.new("UIStroke")
-stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-stroke.Color = Color3.fromRGB(190, 255, 215)
-stroke.Thickness = 2
-stroke.Parent = circle
-
-Window.Root:GetPropertyChangedSignal("Visible"):Connect(function()
-    circle.Visible = not Window.Root.Visible
-end)
-
-local dragInput, dragStart, startPosition
-local moved = false
-
-circle.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-        dragInput, dragStart, startPosition = input, input.Position, circle.Position
-        moved = false
-    end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
-    if not dragInput then return end
-    if input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement then
-        local delta = input.Position - dragStart
-        if delta.Magnitude > 6 then moved = true end
-        if moved then
-            circle.Position = UDim2.new(
-                startPosition.X.Scale, startPosition.X.Offset + delta.X,
-                startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
-        end
-    end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-    if input == dragInput then dragInput = nil end
-end)
-
-circle.Activated:Connect(function()
-    if not moved and not Window.Root.Visible then
-        Window:Minimize()
-    end
-end)
+Tabs.Console:CreateButton({ name = "Clear Logs", callback = function()
+    table.clear(logs)
+    window:Notify({ title = "Plantsaken", content = "Logs cleared", duration = 2 })
+end })
 
 -- ============================================================
 -- FINALIZE
 -- ============================================================
-Window:SelectTab(1)
+log("PLANTSAKEN 1.3.0 loaded (Rayfield + Red Field theme)")
 
-pcall(function() SaveManager:LoadAutoloadConfig() end)
+window:Notify({
+    title = "Plantsaken",
+    content = "Loaded successfully!",
+    duration = 4,
+})
 
-if not execPercent then
-    notify("No executor detected. Menu still works.", 5)
-elseif execPercent < 60 then
-    notify("Warning: weak executor. Some scripts may not work.", 7)
-else
-    notify("Loaded! Press LeftControl to minimize.", 4)
-end
-
-log("PLANTSAKEN 1.3.0 loaded (Fluent UI + optimizations)")
 print("[Plantsaken] loaded OK")
