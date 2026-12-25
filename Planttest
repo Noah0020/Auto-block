@@ -74,6 +74,8 @@ local Settings = {
     AimbotGH_Chance_Delay        = 0.3,
     AimbotGH_LockDuration_Chance = 1.5,
     AimbotGH_Prediction_Chance   = 3,
+    AimbotGH_GlobalDuration       = 1.2,
+    AimbotGH_GlobalPrediction     = 0,
 }
 
 _G.AutoBlockEnabled    = _G.AutoBlockEnabled    or false
@@ -1041,144 +1043,94 @@ function setAutoBlock(on)
     if on then SyncABDetect() else StopABDetect() end
 end
 
+
 -- ============================================================
 -- GH AIMBOT
 -- ============================================================
 GH_Aimbot = {
     ActiveLock = { IsActive=false, Target=nil, StartTime=0, Mode="", Track=nil },
-    AnimationData = {
-        Guest1337 = {}, Shedlekey = {},
-        TwoTime   = { ["100725497418533"]=true },
-        Chance    = {},
-        Pizza     = { ["114155003741146"]=true },
-        JaneDoe   = {},
-    },
+    AnimationData = { Guest1337={}, Shedlekey={}, TwoTime={ ["100725497418533"]=true }, Chance={}, Pizza={ ["114155003741146"]=true }, JaneDoe={} },
     AimbotValues = {
         Guest1337 = { Enabled=false, Distance=50, LockDuration=1.3, Prediction=0 },
         Shedlekey = { Enabled=false, Distance=29, LockDuration=1.2, Prediction=0 },
-        TwoTime   = { Enabled=false, Distance=29, LockDuration=0.9, Prediction=0 },
-        Chance    = { Enabled=false, LockDuration=1.5, Prediction=3, FreezeChar=false, Delay=0.3 },
-        Pizza     = { Enabled=false, Distance=50, LockDuration=1.2, Prediction=0, TargetMode="Nearest One" },
-        JaneDoe   = { Enabled=false, Distance=50, LockDuration=1.1, Prediction=0 },
-    },
-    Selected = {}, ActiveAnimLookup = {}, LastFinishedTrack = nil,
-    OriginalWalkSpeed = nil, GlobalMode = "Character Lock",
-    _renderConn = nil, _built = false,
-}
-
+        TwoTime = { Enabled=false, Distance=29, LockDuration=0.9, Prediction=0 },
+        Chance = { Enabled=false, LockDuration=1.5, Prediction=3, FreezeChar=false, Delay=0.3 },
+        Pizza = { Enabled=false, Distance=50, LockDuration=1.2, Prediction=0, TargetMode="Nearest One" },
+        JaneDoe = { Enabled=false, Distance=50, LockDuration=1.1, Prediction=0 }},
+    Selected={}, ActiveAnimLookup={}, LastFinishedTrack=nil,
+    OriginalWalkSpeed=nil, GlobalMode="Character Lock", _renderConn=nil, _built=false}
 function GH_Aimbot_BuildAnimData()
     local Assets = ReplicatedStorage:FindFirstChild("Assets"); if not Assets then return end
     local folders = {}
-    local survivors = Assets:FindFirstChild("Survivors")
-    if survivors then table.insert(folders, survivors) end
-    local skins = Assets:FindFirstChild("Skins")
-    local skinSurv = skins and skins:FindFirstChild("Survivors")
-    if skinSurv then table.insert(folders, skinSurv) end
+    local survivors = Assets:FindFirstChild("Survivors"); if survivors then table.insert(folders, survivors) end
+    local skins = Assets:FindFirstChild("Skins"); local skinSurv = skins and skins:FindFirstChild("Survivors"); if skinSurv then table.insert(folders, skinSurv) end
     for _, folder in ipairs(folders) do
         for _, d in ipairs(folder:GetDescendants()) do
             if d:IsA("ModuleScript") and d.Name == "Config" then
                 local ok, res = pcall(require, d)
                 if ok and type(res) == "table" and type(res.Animations) == "table" then
                     local a = res.Animations
-                    local function addTo(char, animId)
-                        if animId then
-                            local m = tostring(animId):match("%d+")
-                            if m then GH_Aimbot.AnimationData[char][m] = true end
-                        end
-                    end
+                    local function addTo(char, animId) if animId then local m = tostring(animId):match("%d+"); if m then GH_Aimbot.AnimationData[char][m] = true end end end
                     addTo("Guest1337", a.Punch); addTo("Guest1337", a.ParryPunch)
-                    addTo("Shedlekey", a.Slash)
-                    addTo("JaneDoe",   a.Axe)
-                    addTo("Chance",    a.AimGun)
+                    addTo("Shedlekey", a.Slash); addTo("JaneDoe", a.Axe); addTo("Chance", a.AimGun)
                 end
             end
         end
     end
 end
-
 function GH_Aimbot_RebuildLookup()
     local lookup = {}
-    if not GH_Aimbot.Selected or #GH_Aimbot.Selected == 0 then
-        GH_Aimbot.ActiveAnimLookup = {}; return
-    end
+    if not GH_Aimbot.Selected or #GH_Aimbot.Selected == 0 then GH_Aimbot.ActiveAnimLookup = {}; return end
     for char, data in pairs(GH_Aimbot.AnimationData) do
-        if GH_Aimbot.AimbotValues[char] and GH_Aimbot.AimbotValues[char].Enabled then
-            for id in pairs(data) do lookup[id] = char end
-        end
+        if GH_Aimbot.AimbotValues[char] and GH_Aimbot.AimbotValues[char].Enabled then for id in pairs(data) do lookup[id] = char end end
     end
     GH_Aimbot.ActiveAnimLookup = lookup
 end
-
 function GH_Aimbot_ApplySelection()
     for _, v in pairs(GH_Aimbot.AimbotValues) do v.Enabled = false end
     if Settings.GlobalAimbotEnabled and GH_Aimbot.Selected and #GH_Aimbot.Selected > 0 then
-        for _, name in ipairs(GH_Aimbot.Selected) do
-            if GH_Aimbot.AimbotValues[name] then GH_Aimbot.AimbotValues[name].Enabled = true end
-        end
+        for _, name in ipairs(GH_Aimbot.Selected) do if GH_Aimbot.AimbotValues[name] then GH_Aimbot.AimbotValues[name].Enabled = true end end
     end
     GH_Aimbot_RebuildLookup()
 end
-
 function GH_Aimbot_GetNearestKiller(maxDist)
-    local p = workspace:FindFirstChild("Players")
-    local folder = p and p:FindFirstChild("Killers")
-    local char = LocalPlayer.Character
-    local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+    local p = workspace:FindFirstChild("Players"); local folder = p and p:FindFirstChild("Killers")
+    local char = LocalPlayer.Character; local myRoot = char and char:FindFirstChild("HumanoidRootPart")
     if not folder or not myRoot then return nil end
     local best, bd = nil, maxDist
     for _, k in ipairs(folder:GetChildren()) do
-        local kr = k:FindFirstChild("HumanoidRootPart")
-        local kh = k:FindFirstChildOfClass("Humanoid")
-        if kr and kh and kh.Health > 0 then
-            local d = (kr.Position - myRoot.Position).Magnitude
-            if d <= bd then bd = d; best = k end
-        end
+        local kr = k:FindFirstChild("HumanoidRootPart"); local kh = k:FindFirstChildOfClass("Humanoid")
+        if kr and kh and kh.Health > 0 then local d = (kr.Position - myRoot.Position).Magnitude; if d <= bd then bd = d; best = k end end
     end
     return best
 end
-
 function GH_Aimbot_GetNearestSurvivor(maxDist, mode)
-    local p = workspace:FindFirstChild("Players")
-    local folder = p and p:FindFirstChild("Survivors")
-    local char = LocalPlayer.Character
-    local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+    local p = workspace:FindFirstChild("Players"); local folder = p and p:FindFirstChild("Survivors")
+    local char = LocalPlayer.Character; local myRoot = char and char:FindFirstChild("HumanoidRootPart")
     if not folder or not myRoot then return nil end
     local best, bd = nil, (mode == "Lowest HP") and math.huge or maxDist
     for _, s in ipairs(folder:GetChildren()) do
         if s ~= char then
-            local sr = s:FindFirstChild("HumanoidRootPart")
-            local sh = s:FindFirstChildOfClass("Humanoid")
+            local sr = s:FindFirstChild("HumanoidRootPart"); local sh = s:FindFirstChildOfClass("Humanoid")
             if sr and sh and sh.Health > 0 then
                 local d = (sr.Position - myRoot.Position).Magnitude
                 if d <= maxDist then
-                    if mode == "Lowest HP" then
-                        if sh.Health < bd then bd = sh.Health; best = s end
-                    else
-                        if d <= bd then bd = d; best = s end
-                    end
+                    if mode == "Lowest HP" then if sh.Health < bd then bd = sh.Health; best = s end
+                    else if d <= bd then bd = d; best = s end end
                 end
             end
         end
     end
     return best
 end
-
 function GH_Aimbot_FreezeChar(char, freeze)
     local hum = char and char:FindFirstChildOfClass("Humanoid"); if not hum then return end
-    if freeze then
-        GH_Aimbot.OriginalWalkSpeed = GH_Aimbot.OriginalWalkSpeed or hum.WalkSpeed
-        hum.WalkSpeed = 0
-    elseif GH_Aimbot.OriginalWalkSpeed then
-        hum.WalkSpeed = GH_Aimbot.OriginalWalkSpeed
-        GH_Aimbot.OriginalWalkSpeed = nil
-    else
-        hum.WalkSpeed = 16
-    end
+    if freeze then GH_Aimbot.OriginalWalkSpeed = GH_Aimbot.OriginalWalkSpeed or hum.WalkSpeed; hum.WalkSpeed = 0
+    elseif GH_Aimbot.OriginalWalkSpeed then hum.WalkSpeed = GH_Aimbot.OriginalWalkSpeed; GH_Aimbot.OriginalWalkSpeed = nil
+    else hum.WalkSpeed = 16 end
 end
-
 function GH_Aimbot_CheckAnimations()
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local char = LocalPlayer.Character; local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not hum or next(GH_Aimbot.ActiveAnimLookup) == nil then return nil, nil end
     for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
         if track ~= GH_Aimbot.LastFinishedTrack and track.IsPlaying then
@@ -1189,65 +1141,52 @@ function GH_Aimbot_CheckAnimations()
     end
     return nil, nil
 end
-
 function GH_Aimbot_Start()
     if GH_Aimbot._built then
         GH_Aimbot.AimbotValues.Chance.FreezeChar = Settings.AimbotGH_Chance_FreezeChar
-        GH_Aimbot.AimbotValues.Chance.Delay        = Settings.AimbotGH_Chance_Delay or 0.3
+        GH_Aimbot.AimbotValues.Chance.Delay = Settings.AimbotGH_Chance_Delay or 0.3
         GH_Aimbot.AimbotValues.Chance.LockDuration = Settings.AimbotGH_LockDuration_Chance or 1.5
-        GH_Aimbot.AimbotValues.Chance.Prediction   = Settings.AimbotGH_Prediction_Chance or 3
+        GH_Aimbot.AimbotValues.Chance.Prediction = Settings.AimbotGH_Prediction_Chance or 3
         GH_Aimbot_ApplySelection()
         return
     end
     GH_Aimbot._built = true
     GH_Aimbot_BuildAnimData()
     GH_Aimbot.AimbotValues.Chance.FreezeChar = Settings.AimbotGH_Chance_FreezeChar
-    GH_Aimbot.AimbotValues.Chance.Delay      = Settings.AimbotGH_Chance_Delay or 0.3
+    GH_Aimbot.AimbotValues.Chance.Delay = Settings.AimbotGH_Chance_Delay or 0.3
     GH_Aimbot.AimbotValues.Chance.LockDuration = Settings.AimbotGH_LockDuration_Chance or 1.5
     GH_Aimbot.AimbotValues.Chance.Prediction = Settings.AimbotGH_Prediction_Chance or 3
     GH_Aimbot.GlobalMode = Settings.GlobalAimbotMode
     GH_Aimbot_ApplySelection()
-
-    local _frame, _cachedChar, _cachedTrack, _chancePending = 0, nil, nil, false
+    local _frame = 0; local _cachedChar, _cachedTrack = nil, nil
+    local _chancePending = false
     GH_Aimbot._renderConn = RunService.RenderStepped:Connect(function()
         if not GH_Aimbot.Selected or #GH_Aimbot.Selected == 0 then return end
-        if GH_Aimbot.LastFinishedTrack and not GH_Aimbot.LastFinishedTrack.IsPlaying then
-            GH_Aimbot.LastFinishedTrack = nil
-        end
-        if next(GH_Aimbot.ActiveAnimLookup) == nil
-           and not GH_Aimbot.ActiveLock.IsActive and not _chancePending then return end
-        local char = LocalPlayer.Character
-        local myRoot = char and char:FindFirstChild("HumanoidRootPart")
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if GH_Aimbot.LastFinishedTrack and not GH_Aimbot.LastFinishedTrack.IsPlaying then GH_Aimbot.LastFinishedTrack = nil end
+        if next(GH_Aimbot.ActiveAnimLookup) == nil and not GH_Aimbot.ActiveLock.IsActive and not _chancePending then return end
+        local char = LocalPlayer.Character; local myRoot = char and char:FindFirstChild("HumanoidRootPart"); local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not myRoot then return end
-
         if not GH_Aimbot.ActiveLock.IsActive then
             if hum and hum.AutoRotate == false and not _chancePending then hum.AutoRotate = true end
             _frame = _frame + 1
             if _frame >= 3 then _frame = 0; _cachedChar, _cachedTrack = GH_Aimbot_CheckAnimations() end
             if _cachedChar and _cachedTrack and not _chancePending then
-                local v = GH_Aimbot.AimbotValues[_cachedChar]
-                local target = nil
-                if _cachedChar == "Pizza" then
-                    target = GH_Aimbot_GetNearestSurvivor(v.Distance, v.TargetMode or "Nearest One")
-                elseif _cachedChar == "Chance" then
-                    target = GH_Aimbot_GetNearestKiller(9999)
-                else
-                    local useMax = (_cachedChar == "Guest1337" or _cachedChar == "JaneDoe")
-                    target = GH_Aimbot_GetNearestKiller(useMax and 9999 or v.Distance)
-                end
+                local v = GH_Aimbot.AimbotValues[_cachedChar]; local target = nil
+                if _cachedChar == "Pizza" then target = GH_Aimbot_GetNearestSurvivor(v.Distance, v.TargetMode or "Nearest One")
+                elseif _cachedChar == "Chance" then target = GH_Aimbot_GetNearestKiller(9999)
+                else local useMax = (_cachedChar == "Guest1337" or _cachedChar == "JaneDoe"); target = GH_Aimbot_GetNearestKiller(useMax and 9999 or v.Distance) end
                 if target then
                     local modeName, trackRef = _cachedChar, _cachedTrack
-                    _cachedChar, _cachedTrack = nil, nil
+                    _cachedChar = nil; _cachedTrack = nil
                     local function activateLock(tgt, mode, track)
                         if not GH_Aimbot._built then return end
                         if GH_Aimbot.ActiveLock.IsActive then return end
                         if not tgt or not tgt.Parent then return end
-                        GH_Aimbot.ActiveLock.IsActive  = true
-                        GH_Aimbot.ActiveLock.Target    = tgt
+                        GH_Aimbot.ActiveLock.IsActive = true
+                        GH_Aimbot.ActiveLock.Target = tgt
                         GH_Aimbot.ActiveLock.StartTime = tick()
-                        GH_Aimbot.ActiveLock.Mode      = mode
-                        GH_Aimbot.ActiveLock.Track     = track
+                        GH_Aimbot.ActiveLock.Mode = mode
+                        GH_Aimbot.ActiveLock.Track = track
                         local c = LocalPlayer.Character
                         local h = c and c:FindFirstChildOfClass("Humanoid")
                         if h then h.AutoRotate = false end
@@ -1256,8 +1195,7 @@ function GH_Aimbot_Start()
                         end
                     end
                     if modeName == "Chance" then
-                        local delay = tonumber(Settings.AimbotGH_Chance_Delay)
-                                   or tonumber(v and v.Delay) or 0
+                        local delay = tonumber(Settings.AimbotGH_Chance_Delay) or tonumber(v and v.Delay) or 0
                         GH_Aimbot.AimbotValues.Chance.Delay = delay
                         if delay > 0 then
                             _chancePending = true
@@ -1275,61 +1213,37 @@ function GH_Aimbot_Start()
             end
             return
         end
-
-        local mode = GH_Aimbot.ActiveLock.Mode
-        local v = GH_Aimbot.AimbotValues[mode]
+        local mode = GH_Aimbot.ActiveLock.Mode; local v = GH_Aimbot.AimbotValues[mode]
         local elapsed = tick() - GH_Aimbot.ActiveLock.StartTime
         local tgt = GH_Aimbot.ActiveLock.Target
-        local tgtRoot = tgt and tgt:FindFirstChild("HumanoidRootPart")
-        local tgtHum  = tgt and tgt:FindFirstChildOfClass("Humanoid")
+        local tgtRoot = tgt and tgt:FindFirstChild("HumanoidRootPart"); local tgtHum = tgt and tgt:FindFirstChildOfClass("Humanoid")
         if elapsed > v.LockDuration or not tgtRoot or (tgtHum and tgtHum.Health <= 0) then
             GH_Aimbot.LastFinishedTrack = GH_Aimbot.ActiveLock.Track
-            GH_Aimbot.ActiveLock.IsActive = false
-            GH_Aimbot.ActiveLock.Target   = nil
-            GH_Aimbot.ActiveLock.Track    = nil
+            GH_Aimbot.ActiveLock.IsActive = false; GH_Aimbot.ActiveLock.Target = nil; GH_Aimbot.ActiveLock.Track = nil
             if mode == "Chance" and v.FreezeChar then GH_Aimbot_FreezeChar(char, false) end
             if hum then hum.AutoRotate = true end
             return
         end
-        local pos    = tgtRoot.Position
-        local aimPos = pos
-        local pred   = v.Prediction or 0
-        if pred > 0 and tgtHum and tgtHum.MoveDirection.Magnitude > 0 then
-            aimPos = pos + tgtHum.MoveDirection.Unit * pred
-        end
+        local pos = tgtRoot.Position; local aimPos = pos; local pred = v.Prediction or 0
+        if pred > 0 and tgtHum and tgtHum.MoveDirection.Magnitude > 0 then aimPos = pos + tgtHum.MoveDirection.Unit * pred end
         local gm = GH_Aimbot.GlobalMode
         local cf = CFrame.lookAt(myRoot.Position, Vector3.new(aimPos.X, myRoot.Position.Y, aimPos.Z))
         local function applyLock()
-            if mode == "Chance" then
-                myRoot.CFrame = cf
-            elseif (pos - myRoot.Position).Magnitude < 6 then
-                myRoot.CFrame = cf
-            else
-                myRoot.CFrame = myRoot.CFrame:Lerp(cf, 0.65)
-            end
+            if mode == "Chance" then myRoot.CFrame = cf
+            elseif (pos - myRoot.Position).Magnitude < 6 then myRoot.CFrame = cf
+            else myRoot.CFrame = myRoot.CFrame:Lerp(cf, 0.65) end
         end
-        if gm == "Char + Cam Lock" then
-            applyLock()
-            local cam = workspace.CurrentCamera
-            if cam then cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, aimPos), 0.75) end
-        else
-            applyLock()
-        end
+        if gm == "Char + Cam Lock" then applyLock(); local cam = workspace.CurrentCamera; if cam then cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, aimPos), 0.75) end
+        else applyLock() end
     end)
 end
-
 function GH_Aimbot_Stop()
     GH_Aimbot.ActiveLock.IsActive = false
-    if GH_Aimbot._renderConn then
-        pcall(function() GH_Aimbot._renderConn:Disconnect() end)
-        GH_Aimbot._renderConn = nil
-    end
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if GH_Aimbot._renderConn then pcall(function() GH_Aimbot._renderConn:Disconnect() end); GH_Aimbot._renderConn = nil end
+    local char = LocalPlayer.Character; local hum = char and char:FindFirstChildOfClass("Humanoid")
     if hum then pcall(function() hum.AutoRotate = true; hum.WalkSpeed = 16 end) end
     GH_Aimbot._built = false
 end
-
 
 -- ============================================================
 -- HDT (user fixed)
@@ -2410,7 +2324,7 @@ function notify(text, seconds)
 end
 
 -- ============================================================
--- SINISTER UI (only ESP / Stamina / Auto Block / Auto Aim + HDT)
+-- SINISTER UI (updated: sections, Aimbot, HDT under Auto Block)
 -- ============================================================
 print("[Plantsaken] core ready — building Sinister UI...")
 
@@ -2423,7 +2337,6 @@ local player = Players.LocalPlayer
 local FILE = "SinisterUI_config.json"
 local CAN_SAVE = typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function"
 
----------------- CONFIG (UI state) ----------------
 local cfg = {
 	-- ESP
 	EspKiller = false, EspSurv = false, EspGen = false, EspItem = false, EspGear = false,
@@ -2435,17 +2348,16 @@ local cfg = {
 	EnableStaminaGain = false, StaminaGain = 20,
 	EnableStaminaLoss = false, StaminaLoss = 10,
 	EnableSprintSpeed = false, SprintSpeed = 26,
-	-- Auto Block
+	-- Auto Block + HDT
 	AutoBlock = false, BlockMode = "Guest 1337",
 	ShowHitbox = true, HitboxLength = 9, HitboxWidth = 6, HitboxHeight = 7,
-	-- Auto Aim
+	HDTEnabled = false, HDTSpeed = 40, HDTDelay = 5, HDTDuration = 60,
+	-- Aimbot
 	AimbotEnabled = false, AimbotMode = "Character Lock",
 	AimGuest = false, AimShed = false, AimTwo = false, AimChance = false, AimPizza = false, AimJane = false,
-	ChanceDelay = 30, -- *0.01 for 0.3
-	ChanceFreeze = false,
+	ChanceDelay = 30, ChanceFreeze = false,
+	AimDuration = 120, AimPrediction = 0, -- *0.01 for duration (1.20s), prediction studs
 	AutoPunch = false, PunchSmooth = 80,
-	-- HDT
-	HDTEnabled = false, HDTSpeed = 40, HDTDelay = 5, HDTDuration = 60, -- delay/duration stored *100
 	-- UI
 	accent = "Blood", tab = "ESP",
 	win = {0.5, 0.5}, orb = {0.08, 0.5},
@@ -2474,7 +2386,6 @@ local function save()
 	task.delay(0.4, function() pending = false writeNow() end)
 end
 
----------------- HELPERS ----------------
 local ACCENTS = {
 	Blood = Color3.fromRGB(190, 20, 40),
 	Venom = Color3.fromRGB(70, 190, 70),
@@ -2531,7 +2442,6 @@ local function isMove(i, start)
 	return i.UserInputType == Enum.UserInputType.MouseMovement
 end
 
----------------- ROOT ----------------
 local host = (typeof(gethui) == "function" and gethui()) or player:WaitForChild("PlayerGui")
 local old = host:FindFirstChild("SinisterUI")
 if old then old:Destroy() end
@@ -2545,7 +2455,7 @@ gui.Destroying:Connect(function() for _, c in ipairs(conns) do c:Disconnect() en
 
 loadConfig()
 
----------------- LOADING SCREEN ----------------
+---------------- LOADING ----------------
 local loader = new("Frame", {Size = UDim2.fromOffset(300, 120), Position = UDim2.fromScale(0.5, 0.5),
 	AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = BG}, gui)
 corner(loader, 10) stroke(loader)
@@ -2562,8 +2472,7 @@ local function progress(p, text)
 	task.wait(0.25)
 end
 
----------------- WINDOW ----------------
-progress(0.15, "Reading settings...")
+progress(0.2, "Reading your settings...")
 
 local win = new("Frame", {Size = UDim2.fromOffset(560, 360), AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(cfg.win[1], cfg.win[2]), BackgroundColor3 = BG, Visible = false, ClipsDescendants = true}, gui)
@@ -2588,7 +2497,6 @@ orb:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
 stroke(orb).Thickness = 2
 local orbScale = new("UIScale", {}, orb)
 
----------------- OPEN / CLOSE ----------------
 local isOpen, busy = false, false
 local function open()
 	if busy or isOpen then return end
@@ -2643,10 +2551,9 @@ connect(UIS.InputBegan, function(i, typing)
 	end
 end)
 
----------------- TABS ----------------
-progress(0.4, "Building chambers...")
+progress(0.45, "Building the chambers...")
 
-local pages, tabButtons = {}, {}
+local pages = {}
 local function showTab(name)
 	cfg.tab = name
 	for n, p in pairs(pages) do p.Visible = n == name end
@@ -2667,18 +2574,34 @@ local function addTab(name, order)
 		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y}, win)
 	new("UIListLayout", {Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder}, page)
 	new("UIPadding", {PaddingTop = UDim.new(0, 2), PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 4)}, page)
-	pages[name], tabButtons[name] = page, b
+	pages[name] = page
 	b.Activated:Connect(function() showTab(name) end)
 	return page
 end
 
----------------- ELEMENTS ----------------
 local function row(page, text, height)
 	local f = new("Frame", {Size = UDim2.new(1, 0, 0, height or 44), BackgroundColor3 = ROW, BorderSizePixel = 0,
 		LayoutOrder = #page:GetChildren()}, page)
 	corner(f) stroke(f)
 	local l = label(f, text, {Size = UDim2.new(1, -24, 0, 44), Position = UDim2.fromOffset(12, 0)})
 	return f, l
+end
+
+local function section(page, title)
+	local holder = new("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1, LayoutOrder = #page:GetChildren()}, page)
+	new("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder}, holder)
+	local head = button(holder, "▼  " .. title, {Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1,
+		TextSize = 19, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 1})
+	paint(function(c) head.TextColor3 = c:Lerp(TEXT, 0.4) end)
+	local body = new("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1, LayoutOrder = 2}, holder)
+	new("UIListLayout", {Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder}, body)
+	head.Activated:Connect(function()
+		body.Visible = not body.Visible
+		head.Text = (body.Visible and "▼  " or "►  ") .. title
+	end)
+	return body
 end
 
 local function toggle(page, text, key, callback)
@@ -2701,6 +2624,7 @@ end
 
 local function slider(page, text, key, min, max, callback)
 	local f, l = row(page, text, 68)
+	local scroller = f:FindFirstAncestorOfClass("ScrollingFrame")
 	local line = new("Frame", {Size = UDim2.new(1, -44, 0, 6), Position = UDim2.fromOffset(22, 49), BackgroundColor3 = OFF, BorderSizePixel = 0}, f)
 	local fill = new("Frame", {BorderSizePixel = 0}, line)
 	local knob = button(line, "", {Size = UDim2.fromOffset(22, 22), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = TEXT})
@@ -2712,7 +2636,7 @@ local function slider(page, text, key, min, max, callback)
 		local a = (math.clamp(cfg[key], min, max) - min) / (max - min)
 		fill.Size = UDim2.fromScale(a, 1)
 		knob.Position = UDim2.fromScale(a, 0.5)
-		l.Text = text .. ":  " .. cfg[key]
+		l.Text = text .. ":  " .. cfg[key] .. "   (hold knob to move)"
 	end
 	render()
 	knob.InputBegan:Connect(function(input)
@@ -2724,7 +2648,7 @@ local function slider(page, text, key, min, max, callback)
 			if done then return end
 			done = true
 			move:Disconnect() up:Disconnect()
-			page.ScrollingEnabled = true
+			if scroller then scroller.ScrollingEnabled = true end
 			tween(ring, 0.15, {Thickness = 0})
 			if armed then save() end
 		end
@@ -2745,24 +2669,25 @@ local function slider(page, text, key, min, max, callback)
 		end)
 		tween(ring, 0.3, {Thickness = 5}, Enum.EasingStyle.Linear)
 		task.delay(0.3, function()
-			if not done then armed, page.ScrollingEnabled = true, false end
+			if not done then armed = true; if scroller then scroller.ScrollingEnabled = false end end
 		end)
 	end)
 	if callback then task.spawn(callback, cfg[key]) end
 end
 
-local function dropdown(page, text, key, options, multi)
+local function dropdown(page, text, key, options, multiKey)
 	local f, l = row(page, text)
 	f.ClipsDescendants = true
 	local head = button(f, "", {Size = UDim2.new(1, 0, 0, 44), BackgroundTransparency = 1})
 	local opened = false
+	local function isMulti() return multiKey ~= nil and cfg[multiKey] end
 	local function chosen(o)
-		if multi then return table.find(cfg[key], o) ~= nil end
+		if multiKey then return table.find(cfg[key], o) ~= nil end
 		return cfg[key] == o
 	end
 	local function title()
 		local v
-		if multi then
+		if multiKey then
 			v = table.concat(cfg[key] or {}, ", ")
 		else
 			v = cfg[key]
@@ -2772,23 +2697,38 @@ local function dropdown(page, text, key, options, multi)
 	end
 	local function setOpen(state)
 		opened = state
-		tween(f, 0.2, {Size = UDim2.new(1, 0, 0, state and 48 + #options * 34 or 44)})
+		tween(f, 0.2, {Size = UDim2.new(1, 0, 0, state and 48 + (#options + (multiKey and 1 or 0)) * 34 or 44)})
 		title()
 	end
 	for n, o in ipairs(options) do
-		local b = button(f, o, {Size = UDim2.new(1, -20, 0, 30), Position = UDim2.fromOffset(10, 14 + n * 34)})
+		local b = button(f, o, {Size = UDim2.new(1, -20, 0, 30), Position = UDim2.fromOffset(10, 14 + (n + (multiKey and 1 or 0)) * 34)})
 		paint(function(c) b.BackgroundColor3 = chosen(o) and c or OFF end)
 		b.Activated:Connect(function()
-			if multi then
+			if multiKey then
 				cfg[key] = cfg[key] or {}
 				local at = table.find(cfg[key], o)
-				if at then table.remove(cfg[key], at) else table.insert(cfg[key], o) end
+				if not isMulti() then
+					cfg[key] = {o}
+					setOpen(false)
+				elseif at then table.remove(cfg[key], at)
+				else table.insert(cfg[key], o) end
 			else
 				cfg[key] = o
 				setOpen(false)
 			end
 			repaint() title() save()
 		end)
+	end
+	if multiKey then
+		local switch = button(f, "", {Size = UDim2.new(1, -20, 0, 30), Position = UDim2.fromOffset(10, 48)})
+		stroke(switch)
+		local function render() switch.Text = "Choosing: " .. (cfg[multiKey] and "MULTIPLE" or "ONLY ONE") .. "  (tap to change)" end
+		switch.Activated:Connect(function()
+			cfg[multiKey] = not cfg[multiKey]
+			if not cfg[multiKey] and type(cfg[key]) == "table" then cfg[key] = {cfg[key][1]} end
+			render() repaint() title() save()
+		end)
+		render()
 	end
 	head.Activated:Connect(function() setOpen(not opened) end)
 	title()
@@ -2814,19 +2754,20 @@ local function keybind(page, text, key)
 	end)
 end
 
----------------- FEATURES ----------------
-progress(0.65, "Summoning features...")
+progress(0.7, "Summoning features...")
 
--- ESP
+---------------- ESP ----------------
 local pageESP = addTab("ESP", 1)
-toggle(pageESP, "Killer ESP", "EspKiller", function(on) ESP_CFG.EspKiller = on end)
-toggle(pageESP, "Survivor ESP", "EspSurv", function(on) ESP_CFG.EspSurv = on end)
-toggle(pageESP, "Generator ESP", "EspGen", function(on)
+local espPlayers = section(pageESP, "Players")
+toggle(espPlayers, "Killer ESP", "EspKiller", function(on) ESP_CFG.EspKiller = on end)
+toggle(espPlayers, "Survivor ESP", "EspSurv", function(on) ESP_CFG.EspSurv = on end)
+local espObj = section(pageESP, "Objects")
+toggle(espObj, "Generator ESP", "EspGen", function(on)
 	ESP_CFG.EspGen = on
 	if on then pcall(ESP_UpdateGens) end
 end)
-toggle(pageESP, "Item ESP", "EspItem", function(on) ESP_CFG.EspItem = on end)
-toggle(pageESP, "Gear ESP", "EspGear", function(on)
+toggle(espObj, "Item ESP", "EspItem", function(on) ESP_CFG.EspItem = on end)
+toggle(espObj, "Gear ESP", "EspGear", function(on)
 	ESP_CFG.EspGear = on
 	if on then
 		task.spawn(function()
@@ -2836,21 +2777,24 @@ toggle(pageESP, "Gear ESP", "EspGear", function(on)
 		end)
 	end
 end)
-toggle(pageESP, "Outline Only", "OutlineOnly", function(on) ESP_CFG.OutlineOnly = on end)
-toggle(pageESP, "Fill Only", "NoOutline", function(on) ESP_CFG.NoOutline = on end)
-action(pageESP, "Clear All ESP", function()
+local espStyle = section(pageESP, "Style")
+toggle(espStyle, "Outline Only", "OutlineOnly", function(on) ESP_CFG.OutlineOnly = on end)
+toggle(espStyle, "Fill Only", "NoOutline", function(on) ESP_CFG.NoOutline = on end)
+action(espStyle, "Clear All ESP", function()
 	ESP_ClearAll()
 	notify("ESP cleared", 2)
 end)
 
--- STAMINA (inf + stats only)
+---------------- STAMINA ----------------
 local pageStam = addTab("Stamina", 2)
-toggle(pageStam, "Inf Stamina", "InfStamina", function(on)
+local stamCore = section(pageStam, "Core")
+toggle(stamCore, "Inf Stamina", "InfStamina", function(on)
 	saveSprintDefault("StaminaLoss")
 	setInfStamina(on)
 end)
+local stamStats = section(pageStam, "Stats")
 local function wireStat(enableKey, valueKey, sprintKey, maxv)
-	toggle(pageStam, "Enable "..sprintKey, enableKey, function(on)
+	toggle(stamStats, "Enable "..sprintKey, enableKey, function(on)
 		if on then saveSprintDefault(sprintKey) end
 		getgenv().StaminaToggles[sprintKey] = on
 		local m = getSprintModule()
@@ -2858,7 +2802,7 @@ local function wireStat(enableKey, valueKey, sprintKey, maxv)
 			m[sprintKey] = getgenv().SprintDefaults[sprintKey]
 		end
 	end)
-	slider(pageStam, sprintKey, valueKey, 0, maxv or 300, function(v)
+	slider(stamStats, sprintKey, valueKey, 0, maxv or 300, function(v)
 		getgenv().StaminaStats[sprintKey] = v
 	end)
 end
@@ -2868,11 +2812,11 @@ wireStat("EnableStaminaGain", "StaminaGain", "StaminaGain", 100)
 wireStat("EnableStaminaLoss", "StaminaLoss", "StaminaLoss", 100)
 wireStat("EnableSprintSpeed", "SprintSpeed", "SprintSpeed", 100)
 
--- AUTO BLOCK
+---------------- AUTO BLOCK + HDT ----------------
 local pageBlock = addTab("Auto Block", 3)
-toggle(pageBlock, "Auto Block", "AutoBlock", function(on) setAutoBlock(on) end)
-dropdown(pageBlock, "Block Ability", "BlockMode", {"Guest 1337", "007n7"})
--- apply mode when dropdown changes via save cycle: poll lightly
+local blockMain = section(pageBlock, "Block")
+toggle(blockMain, "Auto Block", "AutoBlock", function(on) setAutoBlock(on) end)
+dropdown(blockMain, "Block Ability", "BlockMode", {"Guest 1337", "007n7"})
 task.spawn(function()
 	local last = cfg.BlockMode
 	while gui.Parent do
@@ -2883,18 +2827,33 @@ task.spawn(function()
 		task.wait(0.3)
 	end
 end)
-toggle(pageBlock, "Show Hitbox Visual", "ShowHitbox", function(on) Settings.ShowHitboxVisual = on end)
-slider(pageBlock, "Hitbox Length", "HitboxLength", 6, 20, function(v) Settings.HitboxLength = v end)
-slider(pageBlock, "Hitbox Width", "HitboxWidth", 4, 20, function(v) Settings.HitboxWidth = v end)
-slider(pageBlock, "Hitbox Height", "HitboxHeight", 4, 20, function(v) Settings.HitboxHeight = v end)
+local blockHit = section(pageBlock, "Hitbox")
+toggle(blockHit, "Show Hitbox Visual", "ShowHitbox", function(on) Settings.ShowHitboxVisual = on end)
+slider(blockHit, "Hitbox Length", "HitboxLength", 6, 20, function(v) Settings.HitboxLength = v end)
+slider(blockHit, "Hitbox Width", "HitboxWidth", 4, 20, function(v) Settings.HitboxWidth = v end)
+slider(blockHit, "Hitbox Height", "HitboxHeight", 4, 20, function(v) Settings.HitboxHeight = v end)
 
--- AUTO AIM + HDT
-local pageAim = addTab("Auto Aim", 4)
-toggle(pageAim, "Enable Aimbot", "AimbotEnabled", function(on)
+local blockHDT = section(pageBlock, "HDT")
+toggle(blockHDT, "HDT Enabled", "HDTEnabled", function(on)
+	HDT.enabled = on
+	if on then HDT_StartWatcher() else HDT_StopWatcher() end
+end)
+slider(blockHDT, "HDT Speed", "HDTSpeed", 20, 100, function(v) HDT.speed = v end)
+slider(blockHDT, "HDT Delay x100", "HDTDelay", 0, 50, function(v) HDT.delay = v / 100 end)
+slider(blockHDT, "HDT Duration x100", "HDTDuration", 20, 200, function(v) HDT.duration = v / 100 end)
+action(blockHDT, "Test HDT Dash", function()
+	local k = HDT_NearestKiller()
+	if k and not HDT.debounce then HDT_Dash(k) else notify("No killer or already dashing", 2) end
+end)
+
+---------------- AIMBOT ----------------
+local pageAim = addTab("Aimbot", 4)
+local aimMain = section(pageAim, "Main")
+toggle(aimMain, "Enable Aimbot", "AimbotEnabled", function(on)
 	Settings.GlobalAimbotEnabled = on
 	if on then GH_Aimbot_Start() else GH_Aimbot_Stop() end
 end)
-dropdown(pageAim, "Aimbot Mode", "AimbotMode", {"Character Lock", "Char + Cam Lock"})
+dropdown(aimMain, "Aimbot Mode", "AimbotMode", {"Character Lock", "Char + Cam Lock"})
 task.spawn(function()
 	local last = cfg.AimbotMode
 	while gui.Parent do
@@ -2907,6 +2866,7 @@ task.spawn(function()
 	end
 end)
 
+local aimChars = section(pageAim, "Characters")
 local function refreshAimSelection()
 	local list = {}
 	if cfg.AimGuest then table.insert(list, "Guest1337") end
@@ -2918,38 +2878,48 @@ local function refreshAimSelection()
 	GH_Aimbot.Selected = list
 	GH_Aimbot_ApplySelection()
 end
-toggle(pageAim, "Aim Guest1337", "AimGuest", function() refreshAimSelection() end)
-toggle(pageAim, "Aim Shedletsky", "AimShed", function() refreshAimSelection() end)
-toggle(pageAim, "Aim TwoTime", "AimTwo", function() refreshAimSelection() end)
-toggle(pageAim, "Aim Chance", "AimChance", function() refreshAimSelection() end)
-toggle(pageAim, "Aim Pizza", "AimPizza", function() refreshAimSelection() end)
-toggle(pageAim, "Aim JaneDoe", "AimJane", function() refreshAimSelection() end)
-slider(pageAim, "Chance Delay x100", "ChanceDelay", 0, 200, function(v)
+toggle(aimChars, "Guest1337", "AimGuest", function() refreshAimSelection() end)
+toggle(aimChars, "Shedletsky", "AimShed", function() refreshAimSelection() end)
+toggle(aimChars, "TwoTime", "AimTwo", function() refreshAimSelection() end)
+toggle(aimChars, "Chance", "AimChance", function() refreshAimSelection() end)
+toggle(aimChars, "Pizza", "AimPizza", function() refreshAimSelection() end)
+toggle(aimChars, "JaneDoe", "AimJane", function() refreshAimSelection() end)
+
+local aimTuning = section(pageAim, "Timing")
+-- Duration x100 (e.g. 120 = 1.20s) applied to all character LockDuration
+slider(aimTuning, "Lock Duration x100", "AimDuration", 30, 300, function(v)
+	local d = v / 100
+	Settings.AimbotGH_LockDuration_Chance = d
+	Settings.AimbotGH_GlobalDuration = d
+	for _, vals in pairs(GH_Aimbot.AimbotValues) do
+		if vals.LockDuration ~= nil then vals.LockDuration = d end
+	end
+end)
+-- Prediction studs
+slider(aimTuning, "Prediction", "AimPrediction", 0, 20, function(v)
+	Settings.AimbotGH_Prediction_Chance = v
+	Settings.AimbotGH_GlobalPrediction = v
+	for _, vals in pairs(GH_Aimbot.AimbotValues) do
+		if vals.Prediction ~= nil then vals.Prediction = v end
+	end
+end)
+slider(aimTuning, "Chance Delay x100", "ChanceDelay", 0, 200, function(v)
 	Settings.AimbotGH_Chance_Delay = v / 100
 end)
-toggle(pageAim, "Chance Freeze Char", "ChanceFreeze", function(on)
+toggle(aimTuning, "Chance Freeze Char", "ChanceFreeze", function(on)
 	Settings.AimbotGH_Chance_FreezeChar = on
 end)
-toggle(pageAim, "Auto Punch", "AutoPunch", function(on) CONFIG.AutoPunch = on end)
-slider(pageAim, "Punch Smoothness", "PunchSmooth", 1, 100, function(v) CONFIG.AutoPunchAccuracy = v end)
 
-toggle(pageAim, "HDT Enabled", "HDTEnabled", function(on)
-	HDT.enabled = on
-	if on then HDT_StartWatcher() else HDT_StopWatcher() end
-end)
-slider(pageAim, "HDT Speed", "HDTSpeed", 20, 100, function(v) HDT.speed = v end)
-slider(pageAim, "HDT Delay x100", "HDTDelay", 0, 50, function(v) HDT.delay = v / 100 end)
-slider(pageAim, "HDT Duration x100", "HDTDuration", 20, 200, function(v) HDT.duration = v / 100 end)
-action(pageAim, "Test HDT Dash", function()
-	local k = HDT_NearestKiller()
-	if k and not HDT.debounce then HDT_Dash(k) else notify("No killer or already dashing", 2) end
-end)
+local aimPunch = section(pageAim, "Auto Punch")
+toggle(aimPunch, "Auto Punch", "AutoPunch", function(on) CONFIG.AutoPunch = on end)
+slider(aimPunch, "Punch Smoothness", "PunchSmooth", 1, 100, function(v) CONFIG.AutoPunchAccuracy = v end)
 
--- Settings
+---------------- SETTINGS ----------------
 local pageSet = addTab("Settings", 5)
-dropdown(pageSet, "Theme", "accent", {"Blood", "Venom", "Void"})
-keybind(pageSet, "Open / close key", "key")
-label(row(pageSet, ""), CAN_SAVE and "Auto-save: ON" or "Auto-save: unavailable",
+local setTheme = section(pageSet, "Theme")
+dropdown(setTheme, "Accent", "accent", {"Blood", "Venom", "Void"})
+keybind(setTheme, "Open / close key", "key")
+label(row(setTheme, ""), CAN_SAVE and "Auto-save: ON" or "Auto-save: unavailable",
 	{Size = UDim2.new(1, -24, 1, 0), Position = UDim2.fromOffset(12, 0)})
 
 ---------------- FINISH ----------------
@@ -2963,4 +2933,4 @@ _notifyFn = function(text, seconds)
 	warn("[Plantsaken] " .. tostring(text))
 end
 
-print("[Plantsaken] 1.5.0 Sinister loaded (ESP / Stamina / Block / Aim / HDT)")
+print("[Plantsaken] 1.5.1 Sinister loaded (sections + Aimbot + HDT under Block)")
