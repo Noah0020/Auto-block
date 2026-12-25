@@ -1058,7 +1058,7 @@ GH_Aimbot = {
         Pizza = { Enabled=false, Distance=50, LockDuration=1.2, Prediction=0, TargetMode="Nearest One" },
         JaneDoe = { Enabled=false, Distance=50, LockDuration=1.1, Prediction=0 }},
     Selected={}, ActiveAnimLookup={}, LastFinishedTrack=nil,
-    OriginalWalkSpeed=nil, GlobalMode="Character Lock", _renderConn=nil, _built=false}
+    OriginalWalkSpeed=nil, GlobalMode="Character Lock", _renderConn=nil, _built=false, _predOffset=Vector3.zero, _predVel=Vector3.zero, _predFrame=-1}
 function GH_Aimbot_BuildAnimData()
     local Assets = ReplicatedStorage:FindFirstChild("Assets"); if not Assets then return end
     local folders = {}
@@ -1190,25 +1190,10 @@ function GH_Aimbot_Start()
                         local c = LocalPlayer.Character
                         local h = c and c:FindFirstChildOfClass("Humanoid")
                         if h then h.AutoRotate = false end
-                        if mode == "Chance" and GH_Aimbot.AimbotValues.Chance.FreezeChar then
-                            pcall(GH_Aimbot_FreezeChar, c, true)
-                        end
+                        -- freeze char disabled
                     end
-                    if modeName == "Chance" then
-                        local delay = tonumber(Settings.AimbotGH_Chance_Delay) or tonumber(v and v.Delay) or 0
-                        GH_Aimbot.AimbotValues.Chance.Delay = delay
-                        if delay > 0 then
-                            _chancePending = true
-                            task.delay(delay, function()
-                                _chancePending = false
-                                activateLock(target, modeName, trackRef)
-                            end)
-                        else
-                            activateLock(target, modeName, trackRef)
-                        end
-                    else
-                        activateLock(target, modeName, trackRef)
-                    end
+                    -- Chance delay / freeze removed — lock immediately
+                    activateLock(target, modeName, trackRef)
                 end
             end
             return
@@ -1220,21 +1205,48 @@ function GH_Aimbot_Start()
         if elapsed > v.LockDuration or not tgtRoot or (tgtHum and tgtHum.Health <= 0) then
             GH_Aimbot.LastFinishedTrack = GH_Aimbot.ActiveLock.Track
             GH_Aimbot.ActiveLock.IsActive = false; GH_Aimbot.ActiveLock.Target = nil; GH_Aimbot.ActiveLock.Track = nil
-            if mode == "Chance" and v.FreezeChar then GH_Aimbot_FreezeChar(char, false) end
+            -- freeze char disabled
             if hum then hum.AutoRotate = true end
             return
         end
-        local pos = tgtRoot.Position; local aimPos = pos; local pred = v.Prediction or 0
-        if pred > 0 and tgtHum and tgtHum.MoveDirection.Magnitude > 0 then aimPos = pos + tgtHum.MoveDirection.Unit * pred end
-        local gm = GH_Aimbot.GlobalMode
-        local cf = CFrame.lookAt(myRoot.Position, Vector3.new(aimPos.X, myRoot.Position.Y, aimPos.Z))
-        local function applyLock()
-            if mode == "Chance" then myRoot.CFrame = cf
-            elseif (pos - myRoot.Position).Magnitude < 6 then myRoot.CFrame = cf
-            else myRoot.CFrame = myRoot.CFrame:Lerp(cf, 0.65) end
+        -- Velocity-based aim: lead target by velocity * prediction (per frame)
+        local pos = tgtRoot.Position
+        local pred = tonumber(v.Prediction) or 0
+        local vel = tgtRoot.AssemblyLinearVelocity
+        -- cache velocity each frame for stable lead
+        GH_Aimbot._predVel = vel
+        local aimPos = pos
+        if pred > 0 then
+            -- full 3D velocity lead (includes vertical if jumping/falling)
+            aimPos = pos + vel * pred
         end
-        if gm == "Char + Cam Lock" then applyLock(); local cam = workspace.CurrentCamera; if cam then cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, aimPos), 0.75) end
-        else applyLock() end
+        GH_Aimbot._predOffset = aimPos - pos
+        local gm = GH_Aimbot.GlobalMode
+        -- Yaw-only lock: keep current position to avoid flinging during attack anims
+        local function applyLock()
+            local myPos = myRoot.Position
+            local flat = Vector3.new(aimPos.X - myPos.X, 0, aimPos.Z - myPos.Z)
+            if flat.Magnitude < 0.05 then return end
+            local targetCF = CFrame.lookAt(myPos, myPos + flat.Unit)
+            -- Only rotate; never change position (prevents map launch)
+            if mode == "Chance" then
+                myRoot.CFrame = CFrame.new(myPos) * (targetCF - targetCF.Position)
+            else
+                local alpha = ((pos - myPos).Magnitude < 6) and 0.85 or 0.55
+                local cur = myRoot.CFrame
+                local lerped = cur:Lerp(CFrame.new(myPos) * (targetCF - targetCF.Position), alpha)
+                myRoot.CFrame = CFrame.new(myPos) * (lerped - lerped.Position)
+            end
+        end
+        if gm == "Char + Cam Lock" then
+            applyLock()
+            local cam = workspace.CurrentCamera
+            if cam then
+                cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, aimPos), 0.6)
+            end
+        else
+            applyLock()
+        end
     end)
 end
 function GH_Aimbot_Stop()
@@ -2351,13 +2363,12 @@ local cfg = {
 	-- Auto Block + HDT
 	AutoBlock = false, BlockMode = "Guest 1337",
 	ShowHitbox = true, HitboxLength = 9, HitboxWidth = 6, HitboxHeight = 7,
-	HDTEnabled = false, HDTSpeed = 40, HDTDelay = 5, HDTDuration = 60,
+	HDTEnabled = false, HDTSpeed = 40, HDTDelay = 0.05, HDTDuration = 0.6,
 	-- Aimbot
 	AimbotEnabled = false, AimbotMode = "Character Lock",
 	AimGuest = false, AimShed = false, AimTwo = false, AimChance = false, AimPizza = false, AimJane = false,
-	ChanceDelay = 30, ChanceFreeze = false,
-	AimDuration = 120, AimPrediction = 0, -- *0.01 for duration (1.20s), prediction studs
-	AutoPunch = false, PunchSmooth = 80,
+	AimDuration = 1.2, AimPrediction = 0,
+	AutoPunch = false,
 	-- UI
 	accent = "Blood", tab = "ESP",
 	win = {0.5, 0.5}, orb = {0.08, 0.5},
@@ -2454,6 +2465,15 @@ local function connect(sig, fn) table.insert(conns, sig:Connect(fn)) end
 gui.Destroying:Connect(function() for _, c in ipairs(conns) do c:Disconnect() end end)
 
 loadConfig()
+
+-- migrate old x100-style saved values to real units
+if type(cfg.AimDuration) == "number" and cfg.AimDuration > 10 then cfg.AimDuration = cfg.AimDuration / 100 end
+if type(cfg.HDTDuration) == "number" and cfg.HDTDuration > 10 then cfg.HDTDuration = cfg.HDTDuration / 100 end
+if type(cfg.HDTDelay) == "number" and cfg.HDTDelay > 5 then cfg.HDTDelay = cfg.HDTDelay / 100 end
+cfg.AimDuration = math.clamp(tonumber(cfg.AimDuration) or 1.2, 0.3, 3)
+cfg.AimPrediction = math.clamp(tonumber(cfg.AimPrediction) or 0, 0, 10)
+cfg.HDTDuration = math.clamp(tonumber(cfg.HDTDuration) or 0.6, 0.2, 2)
+cfg.HDTDelay = math.clamp(tonumber(cfg.HDTDelay) or 0.05, 0, 0.5)
 
 ---------------- LOADING ----------------
 local loader = new("Frame", {Size = UDim2.fromOffset(300, 120), Position = UDim2.fromScale(0.5, 0.5),
@@ -2622,7 +2642,8 @@ local function toggle(page, text, key, callback)
 	if callback then task.spawn(callback, cfg[key]) end
 end
 
-local function slider(page, text, key, min, max, callback)
+local function slider(page, text, key, min, max, callback, step)
+	step = step or 1
 	local f, l = row(page, text, 68)
 	local scroller = f:FindFirstAncestorOfClass("ScrollingFrame")
 	local line = new("Frame", {Size = UDim2.new(1, -44, 0, 6), Position = UDim2.fromOffset(22, 49), BackgroundColor3 = OFF, BorderSizePixel = 0}, f)
@@ -2632,11 +2653,28 @@ local function slider(page, text, key, min, max, callback)
 	paint(function(c) fill.BackgroundColor3 = c end)
 	local ring = stroke(knob)
 	ring.Thickness = 0
+	local function snap(v)
+		local n = math.floor((v - min) / step + 0.5) * step + min
+		n = math.clamp(n, min, max)
+		-- tidy float noise
+		local decimals = 0
+		local s = tostring(step)
+		local dot = s:find("%.")
+		if dot then decimals = #s - dot end
+		if decimals > 0 then
+			local m = 10 ^ decimals
+			n = math.floor(n * m + 0.5) / m
+		else
+			n = math.floor(n + 0.5)
+		end
+		return n
+	end
 	local function render()
-		local a = (math.clamp(cfg[key], min, max) - min) / (max - min)
+		local val = tonumber(cfg[key]) or min
+		local a = (math.clamp(val, min, max) - min) / (max - min)
 		fill.Size = UDim2.fromScale(a, 1)
 		knob.Position = UDim2.fromScale(a, 0.5)
-		l.Text = text .. ":  " .. cfg[key] .. "   (hold knob to move)"
+		l.Text = text .. ":  " .. tostring(val)
 	end
 	render()
 	knob.InputBegan:Connect(function(input)
@@ -2660,7 +2698,7 @@ local function slider(page, text, key, min, max, callback)
 				return
 			end
 			local a = math.clamp((latest.X - line.AbsolutePosition.X) / line.AbsoluteSize.X, 0, 1)
-			cfg[key] = math.floor(min + (max - min) * a + 0.5)
+			cfg[key] = snap(min + (max - min) * a)
 			render()
 			if callback then callback(cfg[key]) end
 		end)
@@ -2839,8 +2877,8 @@ toggle(blockHDT, "HDT Enabled", "HDTEnabled", function(on)
 	if on then HDT_StartWatcher() else HDT_StopWatcher() end
 end)
 slider(blockHDT, "HDT Speed", "HDTSpeed", 20, 100, function(v) HDT.speed = v end)
-slider(blockHDT, "HDT Delay x100", "HDTDelay", 0, 50, function(v) HDT.delay = v / 100 end)
-slider(blockHDT, "HDT Duration x100", "HDTDuration", 20, 200, function(v) HDT.duration = v / 100 end)
+slider(blockHDT, "HDT Delay", "HDTDelay", 0, 0.5, function(v) HDT.delay = v end, 0.01)
+slider(blockHDT, "HDT Duration", "HDTDuration", 0.2, 2, function(v) HDT.duration = v end, 0.05)
 action(blockHDT, "Test HDT Dash", function()
 	local k = HDT_NearestKiller()
 	if k and not HDT.debounce then HDT_Dash(k) else notify("No killer or already dashing", 2) end
@@ -2886,33 +2924,23 @@ toggle(aimChars, "Pizza", "AimPizza", function() refreshAimSelection() end)
 toggle(aimChars, "JaneDoe", "AimJane", function() refreshAimSelection() end)
 
 local aimTuning = section(pageAim, "Timing")
--- Duration x100 (e.g. 120 = 1.20s) applied to all character LockDuration
-slider(aimTuning, "Lock Duration x100", "AimDuration", 30, 300, function(v)
-	local d = v / 100
-	Settings.AimbotGH_LockDuration_Chance = d
-	Settings.AimbotGH_GlobalDuration = d
+slider(aimTuning, "Lock Duration (s)", "AimDuration", 0.3, 3, function(v)
+	Settings.AimbotGH_LockDuration_Chance = v
+	Settings.AimbotGH_GlobalDuration = v
 	for _, vals in pairs(GH_Aimbot.AimbotValues) do
-		if vals.LockDuration ~= nil then vals.LockDuration = d end
+		if vals.LockDuration ~= nil then vals.LockDuration = v end
 	end
-end)
--- Prediction studs
-slider(aimTuning, "Prediction", "AimPrediction", 0, 20, function(v)
+end, 0.1)
+slider(aimTuning, "Prediction", "AimPrediction", 0, 10, function(v)
 	Settings.AimbotGH_Prediction_Chance = v
 	Settings.AimbotGH_GlobalPrediction = v
 	for _, vals in pairs(GH_Aimbot.AimbotValues) do
 		if vals.Prediction ~= nil then vals.Prediction = v end
 	end
-end)
-slider(aimTuning, "Chance Delay x100", "ChanceDelay", 0, 200, function(v)
-	Settings.AimbotGH_Chance_Delay = v / 100
-end)
-toggle(aimTuning, "Chance Freeze Char", "ChanceFreeze", function(on)
-	Settings.AimbotGH_Chance_FreezeChar = on
-end)
+end, 0.1)
 
 local aimPunch = section(pageAim, "Auto Punch")
 toggle(aimPunch, "Auto Punch", "AutoPunch", function(on) CONFIG.AutoPunch = on end)
-slider(aimPunch, "Punch Smoothness", "PunchSmooth", 1, 100, function(v) CONFIG.AutoPunchAccuracy = v end)
 
 ---------------- SETTINGS ----------------
 local pageSet = addTab("Settings", 5)
