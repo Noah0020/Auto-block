@@ -50,17 +50,6 @@ function limitedSpawn(fn)
 end
 
 
--- AutoDebug: any caught problem is reported once (console + on-screen toast), de-duplicated
-local _psReportTimes = {}
-PS_NotifyHook = nil
-function PS_Report(key, msg)
-    local now = os.clock()
-    if _psReportTimes[key] and now - _psReportTimes[key] < 15 then return end
-    _psReportTimes[key] = now
-    warn("[Plantsaken AutoDebug] " .. tostring(key) .. ": " .. tostring(msg))
-    if PS_NotifyHook then pcall(PS_NotifyHook, "AutoDebug - " .. tostring(key) .. ": " .. tostring(msg)) end
-end
-
 -- ============================================================
 -- SETTINGS
 -- ============================================================
@@ -77,7 +66,9 @@ local Settings = {
     GlobalAimbotEnabled          = false,
     GlobalAimbotMode             = "Character Lock",
     AimbotGH_Chance_FreezeChar   = false,
-    AimbotGH_Chance_Delay        = 0.3,
+    AimbotGH_Chance_Delay        = 0,
+    AimbotVelPred                = true,
+    AimbotPredTime               = 0.15,
     AimbotGH_LockDuration_Chance = 1.5,
     AimbotGH_Prediction_Chance   = 3,
 }
@@ -284,11 +275,11 @@ end
 -- ============================================================
 -- AUTO BLOCK (Name filter) — FAST PATH
 -- ============================================================
+-- only real M1 / basic attack names. The old list also had "Basic", "Swing" and "Attack",
+-- which match lots of non-M1 animations and sounds. (Capitals don't matter, matching ignores case.)
 _G.BlockAbilityNames = {
-    "PERFORATING","LACERATE","EVISCERATE","CARVING SLASH",
-    "STAB","TAG","SLASH","ENRAGED SLASH",
-    "Slash","Tag","Stab","Carving Slash","Eviscerate","Lacerate",
-    "M1","Basic","Swing","Attack",
+    "Slash", "Tag", "Stab", "Carving Slash", "Eviscerate", "Lacerate",
+    "Perforating", "Enraged Slash", "M1",
 }
 
 function normalizeName(s)
@@ -324,7 +315,7 @@ end
 
 function idKey(v)
     if v == nil then return nil end
-    return tostring(v):match("%d+")
+    return tostring(v):match("%d%d%d%d%d+") -- real asset IDs only (the old pattern grabbed junk like "20")
 end
 
 local BLOCK_ANIM_IDS, BLOCK_SOUND_IDS = {}, {}
@@ -360,11 +351,7 @@ function collectNamedAssets(container, out)
             local entryName = value.Name or value.AnimationName or value.AbilityName or value.SoundName
             if type(entryName) == "string" and nameMatchesBlock(entryName) then
                 extractIds(value, out)
-            elseif type(key) == "number" then
-                extractIds(value, out)
             end
-        elseif type(key) == "number" then
-            extractIds(value, out)
         end
     end
 end
@@ -468,7 +455,10 @@ function fireBlockOnce()
     local ok = pcall(function()
         rem:FireServer("UseActorAbility", { buffer.fromstring(payload) })
     end)
-    if ok then lastGlobalBlock = now end
+    if ok then
+        lastGlobalBlock = now
+        if HDT_Trigger then HDT_Trigger() end
+    end
     return ok
 end
 
@@ -558,7 +548,7 @@ function NS_makeHitboxAndCheck(killerModel)
     local size   = Vector3.new(width, height, length)
     local dura   = hbCfg.dura or 0.40
 
-    task.spawn(function()
+    do
         local startTime = tick()
         local blockedOnce = false
         while tick() - startTime < dura do
@@ -631,27 +621,20 @@ function NS_makeHitboxAndCheck(killerModel)
         if h and not (GH_Aimbot and GH_Aimbot.ActiveLock and GH_Aimbot.ActiveLock.IsActive) then
             pcall(function() h.AutoRotate = true end)
         end
-    end)
+    end
 end
 
-local lastBoxFire = setmetatable({}, { __mode = "k" })
-local activeBox   = setmetatable({}, { __mode = "k" })
+local activeBox = setmetatable({}, { __mode = "k" })
 function createBlockBox(killer)
     if not killer or not killer.Parent then return end
-    if IsPlayerKiller() then return end
-    if not _G.AutoBlockEnabled then return end
+    if IsPlayerKiller() or not _G.AutoBlockEnabled then return end
     if (_G.AutoBlockFilterMode or "Name filter") ~= "Name filter" then return end
-    if activeBox[killer] then return end
+    -- one box per attack. The timestamp expires, so a box can never get stuck "active" and stop appearing
     local now = os.clock()
-    if now - (lastBoxFire[killer] or 0) < 0.03 then return end
-    if now - lastGlobalBlock < (Settings.BlockCooldown or 0.02) then return end
-    lastBoxFire[killer] = now
-    activeBox[killer] = true
-    local hbCfg = NS_getKillerHitbox(killer.Name)
-    local dura = hbCfg.dura or 0.40
-    limitedSpawn(function()
-        NS_makeHitboxAndCheck(killer)
-        task.wait(dura + 0.1)
+    if activeBox[killer] and now - activeBox[killer] < 1.2 then return end
+    activeBox[killer] = now
+    task.spawn(function()
+        pcall(NS_makeHitboxAndCheck, killer) -- the box loop runs right here
         activeBox[killer] = nil
     end)
 end
@@ -686,12 +669,7 @@ end
 
 function tryTrigger(killer, reason)
     if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
-    if not blockDistanceOK(killer) then return end
-    -- FAST PATH: fire immediately if killer is facing us
-    if blockDirectionOK(killer) then
-        fireBlockOnce()
-    end
-    createBlockBox(killer)
+    createBlockBox(killer) -- the box decides: we only block when we are really inside the hit area
 end
 
 function tryHookAnimator(killer, animator)
@@ -994,7 +972,7 @@ end
 function GH_Aimbot_Start()
     if GH_Aimbot._built then
         GH_Aimbot.AimbotValues.Chance.FreezeChar = Settings.AimbotGH_Chance_FreezeChar
-        GH_Aimbot.AimbotValues.Chance.Delay        = Settings.AimbotGH_Chance_Delay or 0.3
+        GH_Aimbot.AimbotValues.Chance.Delay        = Settings.AimbotGH_Chance_Delay or 0
         GH_Aimbot.AimbotValues.Chance.LockDuration = Settings.AimbotGH_LockDuration_Chance or 1.5
         GH_Aimbot.AimbotValues.Chance.Prediction   = Settings.AimbotGH_Prediction_Chance or 3
         GH_Aimbot_ApplySelection()
@@ -1003,7 +981,7 @@ function GH_Aimbot_Start()
     GH_Aimbot._built = true
     GH_Aimbot_BuildAnimData()
     GH_Aimbot.AimbotValues.Chance.FreezeChar = Settings.AimbotGH_Chance_FreezeChar
-    GH_Aimbot.AimbotValues.Chance.Delay      = Settings.AimbotGH_Chance_Delay or 0.3
+    GH_Aimbot.AimbotValues.Chance.Delay      = Settings.AimbotGH_Chance_Delay or 0
     GH_Aimbot.AimbotValues.Chance.LockDuration = Settings.AimbotGH_LockDuration_Chance or 1.5
     GH_Aimbot.AimbotValues.Chance.Prediction = Settings.AimbotGH_Prediction_Chance or 3
     GH_Aimbot.GlobalMode = Settings.GlobalAimbotMode
@@ -1095,7 +1073,37 @@ function GH_Aimbot_Start()
         local pos    = tgtRoot.Position
         local aimPos = pos
         local pred   = v.Prediction or 0
-        if pred > 0 and tgtHum and tgtHum.MoveDirection.Magnitude > 0 then
+        if Settings.AimbotVelPred ~= false then
+            -- velocity prediction: aim at where the target WILL be.
+            -- velocity = how far it moved since last frame (works for teleport-style movement too),
+            -- falling back to its physics velocity when that reads zero.
+            local now = os.clock()
+            local pv = GH_Aimbot._pv
+            local vel = Vector3.new(0, 0, 0)
+            if pv and pv.root == tgtRoot and now > pv.t and now - pv.t < 0.25 then
+                local dt = now - pv.t
+                local inst = (pos - pv.pos) / dt
+                if inst.Magnitude > 150 then inst = Vector3.new(0, 0, 0) end -- teleport / respawn glitch
+                if inst.Magnitude < 0.5 then
+                    local phys = Vector3.new(0, 0, 0)
+                    pcall(function() phys = tgtRoot.AssemblyLinearVelocity end)
+                    inst = phys
+                end
+                pv.vel = pv.vel:Lerp(inst, 0.6)
+                pv.pos, pv.t = pos, now
+                vel = pv.vel
+            else
+                GH_Aimbot._pv = { root = tgtRoot, pos = pos, t = now, vel = Vector3.new(0, 0, 0) }
+            end
+            if now - (GH_Aimbot._pingT or 0) > 1 then -- ping is cached, it only changes slowly
+                GH_Aimbot._pingT = now
+                pcall(function()
+                    GH_Aimbot._ping = game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() / 2000
+                end)
+            end
+            local lead = (Settings.AimbotPredTime or 0.15) + (GH_Aimbot._ping or 0)
+            aimPos = pos + Vector3.new(vel.X, 0, vel.Z) * lead
+        elseif pred > 0 and tgtHum and tgtHum.MoveDirection.Magnitude > 0 then
             aimPos = pos + tgtHum.MoveDirection.Unit * pred
         end
         local gm = GH_Aimbot.GlobalMode
@@ -1112,7 +1120,7 @@ function GH_Aimbot_Start()
         if gm == "Char + Cam Lock" then
             applyLock()
             local cam = workspace.CurrentCamera
-            if cam then cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, aimPos), 0.75) end
+            if cam then cam.CFrame = CFrame.lookAt(cam.CFrame.Position, aimPos) end
         else
             applyLock()
         end
@@ -1120,8 +1128,7 @@ function GH_Aimbot_Start()
     -- bound AFTER the game's camera script, otherwise the camera overwrites cam lock every frame
     pcall(function() RunService:UnbindFromRenderStep("Plantsaken_Aimbot") end)
     RunService:BindToRenderStep("Plantsaken_Aimbot", Enum.RenderPriority.Last.Value, function()
-        local ok, err = pcall(_aimStep)
-        if not ok then PS_Report("Aimbot", err) end
+        pcall(_aimStep)
     end)
     GH_Aimbot._renderConn = { Disconnect = function() pcall(function() RunService:UnbindFromRenderStep("Plantsaken_Aimbot") end) end }
 end
@@ -1147,16 +1154,12 @@ function GH_Aimbot_Stop()
 end
 
 -- ============================================================
--- HDT (Hitbox Dragging Tech) - rewritten
--- What was wrong before:
---  * sound keywords like "hit" / "attack" / "punch" made it dash for random sounds
---  * speed was hardcoded to 40 (the setting did nothing)
---  * a new DescendantAdded connection leaked on every re-attach
---  * only looked for the Animator directly under the Humanoid
---  * it only knew 5 animation IDs and nothing else
---  * the saved walk speed could get overwritten with the dash speed
+-- HDT (Hitbox Dragging Tech)
+-- Triggers when your block plays (animation match) AND right when Auto Block fires a block,
+-- so it no longer depends on guessing the right animation IDs.
+-- Dash uses velocity + Move, so a game-side WalkSpeed reset can't stop it.
 -- ============================================================
-HDT = { enabled = false, speed = 40, delay = 0.05, duration = 0.6, maxDist = 40, debounce = false, lastDamage = 0 }
+HDT = { enabled = false, speed = 40, delay = 0.05, duration = 0.6, maxDist = 100, debounce = false, lastDamage = 0 }
 local HDT_BIND = "Plantsaken_HDT"
 local HDT_ANIMS = {}
 for _, id in ipairs({
@@ -1166,13 +1169,10 @@ for _, id in ipairs({
     "140671644163156", "120748030255574", "82036084568393", "123548100869928",
     "127040663332045",
 }) do HDT_ANIMS[id] = true end
--- fallback by animation NAME, so it keeps working if the game changes the IDs
-local HDT_NAME_PATTERNS = { " block ", " clone " }
+local HDT_NAME_PATTERNS = { " block ", " clone " } -- fallback by animation name
 local HDT_WC, HDT_CH, HDT_CA, HDT_HB
 local HDT_origWS, HDT_origAR
 local HDT_watching = false
-local HDT_recent = {}
-local HDT_lastMatch = os.clock()
 
 function HDT_NearestKiller()
     local kf = workspace:FindFirstChild("Players") and workspace.Players:FindFirstChild("Killers")
@@ -1222,32 +1222,50 @@ function HDT_Dash(km)
     if dist < 2.5 or dist > HDT.maxDist then return end
 
     HDT.debounce = true
-    -- remember the ORIGINAL speed once (a second dash must never save the boosted speed)
     if not HDT_origWS then HDT_origWS, HDT_origAR = h.WalkSpeed, h.AutoRotate end
     h.WalkSpeed = HDT.speed
     h.AutoRotate = true
     local st = os.clock()
     HDT_Unbind()
 
+    -- one movement step, used on both RenderStepped and Heartbeat
+    local function push()
+        local t = km:FindFirstChild("HumanoidRootPart")
+        if not t then return false end
+        local flat = Vector3.new(t.Position.X - hrp.Position.X, 0, t.Position.Z - hrp.Position.Z)
+        if flat.Magnitude <= 2 then return false end
+        local dir = flat.Unit
+        h.WalkSpeed = HDT.speed
+        h:Move(dir, false)
+        local v = hrp.AssemblyLinearVelocity
+        hrp.AssemblyLinearVelocity = Vector3.new(dir.X * HDT.speed, v.Y, dir.Z * HDT.speed)
+        return true
+    end
+
     RunService:BindToRenderStep(HDT_BIND, Enum.RenderPriority.Last.Value + 1, function()
         if not HDT.debounce then HDT_Unbind(); return end
         if not c.Parent or not km.Parent or not h.Parent or not hrp.Parent then HDT.debounce = false; return end
-        local t = km:FindFirstChild("HumanoidRootPart")
-        if not t then HDT.debounce = false; return end
-        local flat = Vector3.new(t.Position.X - hrp.Position.X, 0, t.Position.Z - hrp.Position.Z)
-        if flat.Magnitude <= 2 then HDT.debounce = false; return end
-        h.WalkSpeed = HDT.speed
-        h:Move(flat.Unit, false)
+        if not push() then HDT.debounce = false; return end
         if os.clock() - st > HDT.duration then HDT.debounce = false end
     end)
-    -- the game can reset WalkSpeed after render, so keep forcing it on Heartbeat too
     HDT_HB = RunService.Heartbeat:Connect(function()
-        if HDT.debounce and h and h.Parent then h.WalkSpeed = HDT.speed end
+        if HDT.debounce and hrp.Parent and h.Parent and km.Parent then push() end
     end)
     task.spawn(function()
         local deadline = os.clock() + HDT.duration + 0.3
         while HDT.debounce and os.clock() < deadline do task.wait() end
         HDT_Restore(h)
+    end)
+end
+
+-- single entry point: called by block animations AND by Auto Block when it fires
+function HDT_Trigger()
+    if not HDT.enabled or HDT.debounce or (KillerState and KillerState.isKiller) then return end
+    if tick() - HDT.lastDamage < 0.2 then return end
+    local k = HDT_NearestKiller()
+    if not k then return end
+    task.delay(HDT.delay, function()
+        if HDT.enabled and not HDT.debounce then pcall(HDT_Dash, k) end
     end)
 end
 
@@ -1263,24 +1281,12 @@ local function HDT_MatchesTrack(track)
             end
         end
     end
-    HDT_recent[#HDT_recent + 1] = tostring(track.Name) .. "(" .. tostring(id or "?") .. ")"
-    if #HDT_recent > 8 then table.remove(HDT_recent, 1) end
     return false
 end
 
 function HDT_OnAnim(track)
-    if not HDT.enabled or HDT.debounce or (KillerState and KillerState.isKiller) then return end
-    if not HDT_MatchesTrack(track) then return end
-    HDT_lastMatch = os.clock()
-    if tick() - HDT.lastDamage < 0.2 then return end
-    local k = HDT_NearestKiller()
-    if not k then return end
-    task.delay(HDT.delay, function()
-        if HDT.enabled and not HDT.debounce then
-            local ok, err = pcall(HDT_Dash, k)
-            if not ok then PS_Report("HDT", err) end
-        end
-    end)
+    if not HDT.enabled or HDT.debounce then return end
+    if HDT_MatchesTrack(track) then HDT_Trigger() end
 end
 
 -- the Animator can sit anywhere under the character, so search recursively
@@ -1292,16 +1298,12 @@ function HDT_TryAttach()
     if HDT_CA == an and HDT_WC and HDT_WC.Connected then return true end
     if HDT_WC then pcall(function() HDT_WC:Disconnect() end); HDT_WC = nil end
     HDT_CA = an
-    HDT_WC = an.AnimationPlayed:Connect(function(track)
-        local ok, err = pcall(HDT_OnAnim, track)
-        if not ok then PS_Report("HDT", err) end
-    end)
+    HDT_WC = an.AnimationPlayed:Connect(function(track) pcall(HDT_OnAnim, track) end)
     return true
 end
 
 function HDT_StartWatcher()
     if not HDT.enabled then return end
-    HDT_lastMatch = os.clock()
     HDT_TryAttach()
     if not HDT_CH then
         HDT_CH = LocalPlayer.CharacterAdded:Connect(function()
@@ -1312,23 +1314,8 @@ function HDT_StartWatcher()
     if not HDT_watching then
         HDT_watching = true
         task.spawn(function()
-            local failSince
             while HDT.enabled do
-                if not HDT_WC or not HDT_WC.Connected then
-                    if HDT_TryAttach() then
-                        failSince = nil
-                    else
-                        failSince = failSince or os.clock()
-                        if os.clock() - failSince > 6 then
-                            PS_Report("HDT", "no Animator found on your character")
-                        end
-                    end
-                end
-                -- auto-debug: a killer is out and animations play, but none ever matched
-                if #HDT_recent >= 5 and os.clock() - HDT_lastMatch > 30 and HDT_NearestKiller() then
-                    PS_Report("HDT", "no matching animation for 30s. Recent: " .. table.concat(HDT_recent, ", "))
-                    HDT_lastMatch = os.clock()
-                end
+                if not HDT_WC or not HDT_WC.Connected then HDT_TryAttach() end
                 task.wait(0.5)
             end
             HDT_watching = false
@@ -1351,10 +1338,7 @@ function HDT_TrackDMG(c)
     HDT_DMG_TRACKED[c] = true
     task.spawn(function()
         local h = c:FindFirstChildOfClass("Humanoid") or c:WaitForChild("Humanoid", 10)
-        if not h then
-            PS_Report("HDT", "no Humanoid on your character - damage tracking is off")
-            return
-        end
+        if not h then return end
         local prev = h.Health
         h.HealthChanged:Connect(function(n)
             if n < prev then HDT.lastDamage = tick() end
@@ -2016,9 +2000,9 @@ local cfg = {
 	statStaminaGain = false, statValStaminaGain = 20, statStaminaLoss = false, statValStaminaLoss = 10,
 	autoBlock = false, blockMode = "Guest 1337", showHitbox = true, hbLength = 9, hbWidth = 6, hbHeight = 7,
 	hbTrans = 0.45, hbOutline = 0.4, blockCd = 0.02,
-	hdt = false, hdtSpeed = 40, hdtDelay = 0.05, hdtDuration = 0.6, hdtMaxDist = 40,
-	autoPunch = false, punchSmooth = 80,
-	ghAim = false, ghChars = {}, ghCharsMulti = true, ghMode = "Character Lock", ghChanceDelay = 0.3, ghChanceFreeze = false,
+	hdt = false, hdtSpeed = 40, hdtDelay = 0.05, hdtDuration = 0.6, hdtMaxDist = 100,
+	autoPunch = false,
+	ghAim = false, ghChars = {}, ghCharsMulti = true, ghMode = "Character Lock", ghVelPred = true, ghPredTime = 0.15,
 	silentCrystal = false, silentDusk = false, crystalPred = 2.5, crystalY = 1.5, duskPred = 0.5,
 	aimMethod = "HumanoidRoot Lock", shootHelper = false, aimLock = 1.6, shoot360 = false, coinFlip = false,
 	key = "RightShift", accent = "Plant", tab = "ESP",
@@ -2429,17 +2413,6 @@ end
 ---------------- YOUR FEATURES ----------------
 progress(0.7, "Growing features...")
 
--- toast notifications (used by AutoDebug)
-local function toast(text)
-	local t = new("TextLabel", {Size = UDim2.fromOffset(340, 44), AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, -30), BackgroundColor3 = ROW, TextColor3 = TEXT, Font = FONT, TextSize = 15,
-		TextWrapped = true, Text = tostring(text), BackgroundTransparency = 0.05, ZIndex = 20}, gui)
-	corner(t) stroke(t)
-	task.delay(4.5, function()
-		if t.Parent then tween(t, 0.3, {BackgroundTransparency = 1, TextTransparency = 1}).Completed:Wait() t:Destroy() end
-	end)
-end
-PS_NotifyHook = toast
 
 -- ESP -----------------------------------------------------------------
 local esp = addTab("ESP", 1)
@@ -2497,104 +2470,4 @@ end
 statControl("Max Stamina", "MaxStamina", 0, 300)
 statControl("Min Stamina", "MinStamina", 0, 300)
 statControl("Stamina Gain", "StaminaGain", 0, 300)
-statControl("Stamina Loss", "StaminaLoss", 0, 300)
-
--- AUTO BLOCK + HDT -------------------------------------------------------
-local ab = addTab("Auto Block", 3)
-local abMain = section(ab, "Auto Block")
-toggle(abMain, "Auto Block", "autoBlock", function(v) setAutoBlock(v) end)
-dropdown(abMain, "Block Ability", "blockMode", { "Guest 1337", "007n7" }, nil, function(v) _G.BlockMode = v end)
-
-local abBox = section(ab, "Hitbox Visual")
-toggle(abBox, "Show Hitbox Visual", "showHitbox", function(v) Settings.ShowHitboxVisual = v end)
-slider(abBox, "Hitbox Length", "hbLength", 6, 20, function(v) Settings.HitboxLength = v end)
-slider(abBox, "Hitbox Width", "hbWidth", 4, 20, function(v) Settings.HitboxWidth = v end)
-slider(abBox, "Hitbox Height", "hbHeight", 4, 20, function(v) Settings.HitboxHeight = v end)
-slider(abBox, "Hitbox Transparency", "hbTrans", 0, 1, function(v) Settings.HitboxTransparency = v end, 0.05)
-slider(abBox, "Outline Transparency", "hbOutline", 0, 1, function(v) Settings.OutlineTransparency = v end, 0.05)
-slider(abBox, "Block Cooldown (s)", "blockCd", 0.01, 0.5, function(v) Settings.BlockCooldown = v end, 0.01)
-
-local abHdt = section(ab, "HDT (Hitbox Dragging Tech)")
-toggle(abHdt, "HDT", "hdt", function(v)
-	HDT.enabled = v
-	if v then HDT_StartWatcher() else HDT_StopWatcher() end
-end)
-slider(abHdt, "HDT Speed", "hdtSpeed", 16, 80, function(v) HDT.speed = v end)
-slider(abHdt, "HDT Delay", "hdtDelay", 0, 0.3, function(v) HDT.delay = v end, 0.01)
-slider(abHdt, "HDT Duration", "hdtDuration", 0.2, 1.5, function(v) HDT.duration = v end, 0.05)
-slider(abHdt, "HDT Max Distance", "hdtMaxDist", 10, 100, function(v) HDT.maxDist = v end)
-
--- AIMBOT -----------------------------------------------------------------
-local aim = addTab("Aimbot", 4)
-local aPunch = section(aim, "Auto Punch")
-toggle(aPunch, "Auto Punch", "autoPunch", function(v) CONFIG.AutoPunch = v end)
-slider(aPunch, "Punch Tracking Smoothness", "punchSmooth", 1, 100, function(v) CONFIG.AutoPunchAccuracy = v end)
-
-local aGH = section(aim, "Aimbot")
-toggle(aGH, "Enable Aimbot", "ghAim", function(v)
-	Settings.GlobalAimbotEnabled = v
-	if v then GH_Aimbot_Start() else GH_Aimbot_Stop() end
-end)
-dropdown(aGH, "Aimbot Characters", "ghChars", { "Guest1337", "Shedlekey", "TwoTime", "Chance", "Pizza", "JaneDoe" }, "ghCharsMulti", function(list)
-	GH_Aimbot.Selected = table.clone(list)
-	GH_Aimbot_ApplySelection()
-end)
-dropdown(aGH, "Aimbot Mode", "ghMode", { "Character Lock", "Char + Cam Lock" }, nil, function(v)
-	Settings.GlobalAimbotMode = v
-	GH_Aimbot.GlobalMode = v
-end)
-slider(aGH, "Chance Delay", "ghChanceDelay", 0, 2, function(v) Settings.AimbotGH_Chance_Delay = v end, 0.05)
-toggle(aGH, "Chance Freeze Char", "ghChanceFreeze", function(v) Settings.AimbotGH_Chance_FreezeChar = v end)
-
-local aSilent = section(aim, "Silent Aim")
-toggle(aSilent, "Crystal Pinch", "silentCrystal", function(v) Silent_EnableCrystal(v) end)
-toggle(aSilent, "Dusekkar", "silentDusk", function(v) Silent_EnableDusk(v) end)
-slider(aSilent, "Crystal Predict", "crystalPred", 0, 10, function(v) Silent.crystalPred = v end, 0.1)
-slider(aSilent, "Crystal Y", "crystalY", 0, 5, function(v) Silent.crystalY = v end, 0.1)
-slider(aSilent, "Dusekkar Predict", "duskPred", 0, 5, function(v) Silent.duskPred = v end, 0.1)
-
-local aChance = section(aim, "Chance Aim")
-dropdown(aChance, "Aim Method", "aimMethod", { "HumanoidRoot Lock", "HumanoidRoot Lock + Camera Lock" }, nil, function(v)
-	CONFIG.Shoot_Aim_helper_method = v
-end)
-toggle(aChance, "Shoot Aim Helper", "shootHelper", function(v)
-	CONFIG.Shoot_Aim_helper = v
-	SetupShootAimHelper()
-end)
-slider(aChance, "Lock Aim (seconds)", "aimLock", 1, 2, function(v) CONFIG.Shoot_Aim_helper_look_loock = v end, 0.1)
-toggle(aChance, "Shoot 360 Spin", "shoot360", function(v) CONFIG.Shoot_360_Spin = v end)
-toggle(aChance, "Auto Coin Flip", "coinFlip", function(v)
-	CONFIG.AutoCoinFlip = v
-	SetupAutoCoinFlip()
-end)
-
--- SETTINGS ---------------------------------------------------------------
-local settings = addTab("Settings", 5)
-dropdown(settings, "Theme", "accent", { "Plant", "Blood", "Venom", "Void" })
-keybind(settings, "Open / close key", "key")
-label(row(settings, ""), CAN_SAVE and "Auto-save: ON" or "Auto-save: unavailable here",
-	{Size = UDim2.new(1, -24, 1, 0), Position = UDim2.fromOffset(12, 0)})
-action(settings, "Unload Plantsaken", function()
-	pcall(setAutoBlock, false)
-	pcall(HDT_StopWatcher)
-	pcall(GH_Aimbot_Stop)
-	pcall(Silent_EnableCrystal, false)
-	pcall(Silent_EnableDusk, false)
-	pcall(setInfStamina, false)
-	CONFIG.AutoPunch, CONFIG.AutoCoinFlip, CONFIG.Shoot_Aim_helper = false, false, false
-	pcall(SetupShootAimHelper)
-	pcall(SetupAutoCoinFlip)
-	for k, v in pairs(ESP_CFG) do if type(v) == "boolean" then ESP_CFG[k] = false end end
-	for m in pairs(ESP_Cache) do pcall(ESP_Drop, m) end
-	ESP_Cache = {}
-	ESP_GearCache = {}
-	gui:Destroy()
-end)
-
----------------- FINISH ----------------
-progress(1, "It is ready.")
-showTab(pages[cfg.tab] and cfg.tab or "ESP")
-loader:Destroy()
-orb.Visible = true
-open()
-end
+statContr
