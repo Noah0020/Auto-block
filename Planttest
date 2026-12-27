@@ -81,25 +81,37 @@ end
 -- ONE block per attack (it used to fire 4x in a row, which is what locked your other abilities)
 local lastBlockAt = 0
 local function fireBlockOnce()
-    if os.clock() - lastBlockAt < 0.45 then return false end
+    if tick() - lastBlockAt < 0.45 then return false end
     local r = getBlockRemote()
     if not r then return false end
     local ok = pcall(function()
         r:FireServer("UseActorAbility", { buffer.fromstring("\003\005\000\000\000Block") })
     end)
     if ok then
-        lastBlockAt = os.clock()
+        lastBlockAt = tick()
         if HDT_Trigger then HDT_Trigger() end
     end
     return ok
 end
 
--- ── name matching (case-insensitive, whole word) ────────────────────────────────
+-- ── name matching: your ORIGINAL logic (case-insensitive substring) ─────────────
 local BLOCK_NAMES = {
-    "Slash", "Tag", "Stab", "Carving Slash", "Eviscerate", "Lacerate",
-    "Perforating", "Enraged Slash", "M1",
+    "PERFORATING", "LACERATE", "EVISCERATE", "CARVING SLASH",
+    "STAB", "TAG", "SLASH", "ENRAGED SLASH",
 }
+local BLOCK_NAMES_LOWER = {}
+for _, n in ipairs(BLOCK_NAMES) do BLOCK_NAMES_LOWER[n:lower()] = true end
 
+local function nameMatchesBlock(raw)
+    if type(raw) ~= "string" or raw == "" then return false end
+    local l = raw:lower()
+    for bn in pairs(BLOCK_NAMES_LOWER) do
+        if string.find(l, bn, 1, true) then return true end
+    end
+    return false
+end
+
+-- (used by HDT's name fallback)
 local function normalizeName(s)
     if type(s) ~= "string" then return "" end
     s = s:gsub("(%l)(%u)", "%1 %2")
@@ -110,98 +122,88 @@ local function normalizeName(s)
     return s
 end
 
-local BLOCK_PATTERNS = {}
-for _, n in ipairs(BLOCK_NAMES) do
-    local nn = normalizeName(n)
-    if nn ~= "" then BLOCK_PATTERNS[#BLOCK_PATTERNS + 1] = " " .. nn .. " " end
-end
-
--- "Slash" matches "Carving Slash" / "SLASH", but NOT "Backslash" or "Stable"
-local function nameMatchesBlock(raw)
-    if type(raw) ~= "string" or raw == "" then return false end
-    local l = " " .. normalizeName(raw) .. " "
-    for _, pat in ipairs(BLOCK_PATTERNS) do
-        if string.find(l, pat, 1, true) then return true end
-    end
-    return false
-end
-
--- ── asset IDs: string keys everywhere, real IDs only (5+ digits), merge-only scanning ──
-local function idKey(v)
-    if v == nil then return nil end
-    return tostring(v):match("%d%d%d%d%d+")
-end
-
+-- ── asset IDs: your ORIGINAL numeric-ID learning ────────────────────────────────
 local BLOCK_ANIM_IDS, BLOCK_SOUND_IDS = {}, {}
-local BLOCK_SOUND_FIELDS = {"Sounds", "Sound", "SFX", "Sfx", "SoundEffects", "SoundIds"}
+local BLOCK_SOUND_FIELDS = {"Sounds","Sound","SFX","Sfx","SoundEffects","SoundIds"}
 
-local function extractIds(v, out, depth)
-    depth = depth or 0
-    if v == nil or depth > 8 then return out end
-    local t = typeof(v)
-    if t == "string" or t == "number" then
-        local k = idKey(v); if k then out[k] = true end
-    elseif t == "table" then
-        for _, child in pairs(v) do extractIds(child, out, depth + 1) end
-    elseif t == "Instance" then
-        if v:IsA("Animation") then
-            local k = idKey(v.AnimationId); if k then out[k] = true end
-        elseif v:IsA("Sound") then
-            local k = idKey(v.SoundId); if k then out[k] = true end
+local function deepCollect(v, out, hinted)
+    local t = type(v)
+    if t == "number" then
+        if hinted then out[tonumber(v)] = true end; return
+    end
+    if t == "string" then
+        if hinted then
+            local id = tonumber(v:match("%d+"))
+            if id then out[id] = true end
+        end; return
+    end
+    if t ~= "table" then return end
+    local selfName = v.Name or v.name or v.AbilityName or v.Ability
+    local selfMatch = hinted or (type(selfName) == "string" and nameMatchesBlock(selfName))
+    for _, idField in ipairs({"Id","AnimationId","SoundId","AssetId"}) do
+        local raw = v[idField]
+        if raw ~= nil and selfMatch then
+            local id = tonumber(tostring(raw):match("%d+"))
+            if id then out[id] = true end
         end
     end
-    return out
-end
-
--- only entries whose NAME matches an M1 name are learned (the old code learned whole arrays)
-local function collectNamedAssets(container, out)
-    if type(container) ~= "table" then return end
-    for key, value in pairs(container) do
-        local label
-        if type(key) == "string" then
-            label = key
-        elseif type(value) == "table" then
-            label = value.Name or value.AnimationName or value.AbilityName or value.SoundName
-        end
-        if nameMatchesBlock(label) then extractIds(value, out) end
+    for k, sub in pairs(v) do
+        local keyMatch = type(k) == "string" and nameMatchesBlock(k)
+        deepCollect(sub, out, selfMatch or keyMatch)
     end
 end
 
 local function collectBlockAssets(cfg)
     if type(cfg) ~= "table" then return end
-    if type(cfg.Animations) == "table" then collectNamedAssets(cfg.Animations, BLOCK_ANIM_IDS) end
-    for _, f in ipairs({"M1", "M1s", "BasicAttack", "BasicAttacks", "Melee"}) do
-        if cfg[f] ~= nil then extractIds(cfg[f], BLOCK_ANIM_IDS) end
+    if type(cfg.Animations) == "table" then
+        for name, v in pairs(cfg.Animations) do
+            deepCollect(v, BLOCK_ANIM_IDS, type(name) == "string" and nameMatchesBlock(name))
+        end
     end
-    for _, f in ipairs(BLOCK_SOUND_FIELDS) do
-        if type(cfg[f]) == "table" then collectNamedAssets(cfg[f], BLOCK_SOUND_IDS) end
-    end
-end
-
-local loadedModules = setmetatable({}, { __mode = "k" })
-local CFG_NAMES = { Config = true, Behavior = true, Abilities = true, Stats = true }
-
-local function scanRoot(root)
-    if not root then return end
-    for _, d in ipairs(root:GetDescendants()) do
-        if d:IsA("ModuleScript") and CFG_NAMES[d.Name] and not loadedModules[d] then
-            local ok, data = pcall(require, d)
-            if ok and type(data) == "table" then
-                loadedModules[d] = true
-                collectBlockAssets(data)
+    for _, field in ipairs(BLOCK_SOUND_FIELDS) do
+        if type(cfg[field]) == "table" then
+            for name, v in pairs(cfg[field]) do
+                deepCollect(v, BLOCK_SOUND_IDS, type(name) == "string" and nameMatchesBlock(name))
             end
         end
     end
 end
 
--- NEVER wipes the tables (the old version cleared them first, so if Assets was missing for a
--- moment after a round the block list stayed empty and auto block was dead)
+-- each module is required in its OWN thread (one module that yields can't stall the whole scan),
+-- and the tables are never wiped (the old scan cleared them first)
+local loadedModules = setmetatable({}, { __mode = "k" })
+local function loadModule(mod)
+    if loadedModules[mod] then return end
+    loadedModules[mod] = true
+    task.spawn(function()
+        local ok, data = pcall(require, mod)
+        if ok then collectBlockAssets(data) else loadedModules[mod] = nil end
+    end)
+end
+
+local function scanKillerFolder(folder)
+    if not folder then return end
+    for _, sub in ipairs(folder:GetChildren()) do
+        if sub:IsA("Folder") or sub:IsA("Model") then
+            for _, cfgName in ipairs({"Config", "Behavior"}) do
+                local mod = sub:FindFirstChild(cfgName)
+                if mod and mod:IsA("ModuleScript") then loadModule(mod) end
+            end
+        end
+    end
+end
+
 local function scanAllKillerAssets()
     local assets = ReplicatedStorage:FindFirstChild("Assets")
     if not assets then return false end
-    scanRoot(assets:FindFirstChild("Killers"))
+    scanKillerFolder(assets:FindFirstChild("Killers"))
     local skins = assets:FindFirstChild("Skins")
-    scanRoot(skins and skins:FindFirstChild("Killers"))
+    local sk = skins and skins:FindFirstChild("Killers")
+    if sk then
+        for _, base in ipairs(sk:GetChildren()) do
+            if base:IsA("Folder") then scanKillerFolder(base) end
+        end
+    end
     return true
 end
 
@@ -211,7 +213,7 @@ task.spawn(function()
         task.wait(0.5)
     end
     while not _ShuttingDown do
-        task.wait(30)
+        task.wait(15)
         pcall(scanAllKillerAssets)
     end
 end)
@@ -258,8 +260,8 @@ local function runBox(killer, holder)
         hl.Parent = box
     end
 
-    local start, blocked = os.clock(), false
-    while os.clock() - start < 0.4 do
+    local start, blocked = tick(), false
+    while tick() - start < 0.4 do
         if not killer.Parent or not hrp.Parent or IsPlayerKiller() then break end
         local boxCF = hrp.CFrame * offsetCF
 
@@ -298,7 +300,7 @@ local function createBlockBox(killer)
     if not killer or not killer.Parent then return end
     if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
     -- one box per attack; the timestamp EXPIRES so a box can never get stuck "active"
-    local now = os.clock()
+    local now = tick()
     if activeBox[killer] and now - activeBox[killer] < 1.2 then return end
     activeBox[killer] = now
     task.spawn(function()
@@ -347,19 +349,15 @@ local function hookKillerFiltered(killer)
     local function onTrack(t)
         if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
         local anim = t.Animation
-        local id = idKey(anim and anim.AnimationId)
-        local byId = id and BLOCK_ANIM_IDS[id]
-        local byName = nameMatchesBlock(t.Name) or (anim and nameMatchesBlock(anim.Name))
-        if byName and id then BLOCK_ANIM_IDS[id] = true end -- learn the ID
-        if byId or byName then trigger() end
+        local raw = anim and anim.AnimationId or ""
+        local id = tonumber(tostring(raw):match("%d+"))
+        if id and BLOCK_ANIM_IDS[id] then trigger() end
     end
     local function onSound(s)
         if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
-        local sid = idKey(s.SoundId)
-        local byId = sid and BLOCK_SOUND_IDS[sid]
-        local byName = nameMatchesBlock(s.Name)
-        if byName and sid then BLOCK_SOUND_IDS[sid] = true end
-        if byId or byName then trigger() end
+        local id = tonumber(tostring(s.SoundId):match("%d+"))
+        local match = (id and BLOCK_SOUND_IDS[id]) or nameMatchesBlock(s.Name)
+        if match then trigger() end
     end
 
     local function hookInstance(d)
@@ -391,13 +389,13 @@ local function hookKillerFiltered(killer)
                 if cur == nil or cur == lastAbility then return end
                 lastAbility = cur
                 task.defer(function()
-                    if os.clock() - nameChangedAt < 0.25 then return end
+                    if tick() - nameChangedAt < 0.25 then return end
                     if nameMatchesBlock(getAbilityName(killer)) then trigger() end
                 end)
             elseif NAME_ATTR_SET[attr] then
                 local v = killer:GetAttribute(attr)
                 if type(v) == "string" and v ~= "" then
-                    nameChangedAt = os.clock()
+                    nameChangedAt = tick()
                     if nameMatchesBlock(v) then trigger() end
                 end
             end
@@ -508,7 +506,7 @@ local function HDT_Dash(km)
     if not HDT_origWS then HDT_origWS, HDT_origAR = h.WalkSpeed, h.AutoRotate end
     h.WalkSpeed = HDT.speed
     h.AutoRotate = true
-    local st = os.clock()
+    local st = tick()
     HDT_Unbind()
 
     local function push()
@@ -528,14 +526,14 @@ local function HDT_Dash(km)
         if not HDT.debounce then HDT_Unbind(); return end
         if not c.Parent or not km.Parent or not h.Parent or not hrp.Parent then HDT.debounce = false; return end
         if not push() then HDT.debounce = false; return end
-        if os.clock() - st > HDT.duration then HDT.debounce = false end
+        if tick() - st > HDT.duration then HDT.debounce = false end
     end)
     HDT_HB = RunService.Heartbeat:Connect(function()
         if HDT.debounce and hrp.Parent and h.Parent and km.Parent then push() end
     end)
     task.spawn(function()
-        local deadline = os.clock() + HDT.duration + 0.3
-        while HDT.debounce and os.clock() < deadline do task.wait() end
+        local deadline = tick() + HDT.duration + 0.3
+        while HDT.debounce and tick() < deadline do task.wait() end
         HDT_Restore(h)
     end)
 end
@@ -1448,8 +1446,8 @@ do
 
         -- slow path: only if something is still missing, at most once every 30s
         local missing = not (GSM.flow and GSM.gear and GSM.connect and GSM.lock and GSM.flowBoard and GSM.lockBoard)
-        if missing and os.clock() - GS.lastScan > 30 then
-            GS.lastScan = os.clock()
+        if missing and tick() - GS.lastScan > 30 then
+            GS.lastScan = tick()
             pcall(function()
                 for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
                     if d:IsA("ModuleScript") then
@@ -1467,9 +1465,9 @@ do
     local function gs_waitForSolver(object)
         while object and not object.Ended and not Settings.GS_Enabled do task.wait(0.05) end
         if not (object and not object.Ended and Settings.GS_Enabled) then return false end
-        local started = os.clock()
+        local started = tick()
         while object and not object.Ended and Settings.GS_Enabled
-            and os.clock() - started < (Settings.GS_StartDelay or 0.1) do
+            and tick() - started < (Settings.GS_StartDelay or 0.1) do
             task.wait(0.05)
         end
         return object and not object.Ended and Settings.GS_Enabled
@@ -1628,8 +1626,8 @@ do
                 task.spawn(pcall, function()
                     if not gs_waitForSolver(object) then return end
                     task.wait(math.max(0.55, Settings.GS_FlowDelay or 0.05))
-                    local deadline = os.clock() + 45
-                    while gs_stillSolving(object) and os.clock() < deadline do
+                    local deadline = tick() + 45
+                    while gs_stillSolving(object) and tick() < deadline do
                         pcall(callbacks.OnTurn, 90)
                         task.wait(math.max(0.02, Settings.GS_GearDelay or 0.05))
                     end
@@ -1675,12 +1673,12 @@ do
         if GS.watching then return end
         GS.watching = true
         task.spawn(function()
-            local started, reported = os.clock(), false
+            local started, reported = tick(), false
             while Settings.GS_Enabled and not gs_allPatched() and not _ShuttingDown do
                 pcall(gs_loadModules)
                 pcall(gs_install)
                 if gs_allPatched() then break end
-                if not reported and os.clock() - started > 10 then
+                if not reported and tick() - started > 10 then
                     reported = true
                     local miss = {}
                     for _, k in ipairs({"flow", "gear", "connect", "lock"}) do
