@@ -1,29 +1,1265 @@
 -- ═══════════════════════════════════════════════════════════════
--- PLATINUM HUB — Integrated Feature UI
--- Tab order: ESP, Stamina, Auto Block, Aimbot, Vee, Generator
+-- PLATINUM HUB — Features + UI merged
+-- Tabs: ESP · Stamina · Auto Block · Aimbot · Vee · Generator
 -- ═══════════════════════════════════════════════════════════════
 
-local UIS    = game:GetService("UserInputService")
-local TS     = game:GetService("TweenService")
-local player = game:GetService("Players").LocalPlayer
+local UIS             = game:GetService("UserInputService")
+local TS              = game:GetService("TweenService")
+local Players         = game:GetService("Players")
+local RunService      = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Debris          = game:GetService("Debris")
+local LocalPlayer     = Players.LocalPlayer
+local player          = LocalPlayer
+local LP              = LocalPlayer
+local Workspace       = workspace
+local _ShuttingDown   = false
 
+_G.Settings = _G.Settings or {}
+local Settings = _G.Settings
+
+local function ds(k, v) if Settings[k] == nil then Settings[k] = v end end
+-- Stamina defaults
+ds("StamInfinite", false); ds("StamMaxStamina", 100); ds("StamSprintSpeed", 26)
+ds("StamStaminaGain", 20); ds("StamStaminaDrain", 10); ds("StamRegenDelay", 0.5)
+-- Auto Block defaults
+ds("AutoBlockEnabled", false); ds("AutoBlockMode", "Default")
+ds("AutoBlockDistance", 15); ds("AutoBlock", false)
+ds("AutoBlockCustom", false); ds("AutoBlockRectangle", false)
+ds("HitboxMultiplier", 1); ds("HitboxDistance", 3); ds("RectangleDistance", 3)
+ds("ShowHitboxVisual", true); ds("HitboxColor", Color3.fromRGB(0, 255, 0))
+ds("ShowOutline", true); ds("OutlineTransparency", 0.6)
+ds("RectangleABMode", "Block"); ds("DisableAutoBlockOnInvalidChar", false)
+ds("PermanentABLock", false); ds("ShowDiamond", false); ds("ShowCircle", false)
+ds("AutoCustomShowBoth", false)
+-- Aimbot defaults
+ds("GlobalAimbotEnabled", false); ds("GlobalAimbotMode", "Character Lock")
+ds("AimbotGH_Chance_FreezeChar", false); ds("AimbotGH_Chance_Delay", 0.3)
+ds("AimbotGH_LockDuration_Chance", 1.5); ds("AimbotGH_Prediction_Chance", 3)
+-- Vee defaults
+ds("VeeAutoTrick", false); ds("VeeSkateControl", false); ds("VeeCustomStats", false)
+ds("VeeSk8Speed", 1.15); ds("VeeSk8StaminaCost", 1.35)
+ds("VeeSk8TrickAirborneSpeed", 1.42); ds("VeeSk8BumpPower", 11.9)
+ds("VeeSk8TrickStamina", 4); ds("VeeSk8TrickCooldown", 1)
+-- Generator defaults
+ds("GS_Enabled", false); ds("GS_StartDelay", 0.1)
+ds("GS_FlowDelay", 0.05); ds("GS_ConnectDelay", 0.05)
+ds("GS_GearDelay", 0.05); ds("GS_LockDelay", 0.05)
+
+_G.AutoBlockEnabled = _G.AutoBlockEnabled or false
+
+-- ═══════════════════════════════════════════════════════════════
+-- FEATURE : ESP
+-- ═══════════════════════════════════════════════════════════════
+local ESP_CFG = {
+    EspGen=false, EspKiller=false, EspSurv=false,
+    EspItem=false, EspGear=false, EspCd=false,
+    OutlineOnly=false, NoOutline=false,
+    killerColor    = Color3.fromRGB(255, 0, 0),
+    survivorColor  = Color3.fromRGB(0, 0, 255),
+    generatorColor = Color3.fromRGB(221, 51, 255),
+    itemColor      = Color3.fromRGB(0, 255, 255),
+    gearColor      = Color3.fromRGB(255, 165, 0),
+}
+local ESP_LP, ESP_Cache, ESP_GearCache, ESP_GenRounds = LocalPlayer, {}, {}, {}
+
+local function ESP_Drop(m)
+    local d = ESP_Cache[m]
+    if d then
+        pcall(function() if d.hl then d.hl:Destroy() end end)
+        pcall(function() if d.bb then d.bb:Destroy() end end)
+        ESP_Cache[m] = nil
+    end
+end
+
+local function ESP_Make(m, c, tf, root)
+    if not m or not m.Parent then return nil end
+    local cached = ESP_Cache[m]
+    if cached then
+        if cached.hl then cached.hl.FillColor = c; cached.hl.OutlineColor = c end
+        return cached
+    end
+    local ok, d = pcall(function()
+        local hl = Instance.new("Highlight")
+        hl.Name = "Sys_ESP_HL"; hl.Adornee = m
+        hl.FillColor, hl.OutlineColor = c, c
+        hl.FillTransparency    = ESP_CFG.OutlineOnly and 1 or 0.7
+        hl.OutlineTransparency = ESP_CFG.NoOutline  and 1 or 0
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; hl.Parent = m
+        local r = root or m:FindFirstChild("HumanoidRootPart")
+            or m:FindFirstChild("ItemRoot") or m:FindFirstChild("Main")
+            or m.PrimaryPart or (m:IsA("BasePart") and m)
+            or m:FindFirstChildWhichIsA("BasePart", true)
+        local bb, lbl
+        if r then
+            bb = Instance.new("BillboardGui")
+            bb.Name = "Sys_ESP_BB"; bb.Adornee = r
+            bb.Size = UDim2.new(0, 220, 0, 30); bb.StudsOffset = Vector3.new(0, 3, 0)
+            bb.AlwaysOnTop = true; bb.Parent = r
+            lbl = Instance.new("TextLabel", bb)
+            lbl.Size = UDim2.new(1,0,1,0); lbl.BackgroundTransparency = 1
+            lbl.TextColor3 = c; lbl.TextStrokeTransparency = 0
+            lbl.TextStrokeColor3 = Color3.fromRGB(0,0,0); lbl.TextSize = 12
+            lbl.Font = Enum.Font.GothamBold
+        end
+        return { hl=hl, bb=bb, lbl=lbl, textFunc=tf, color=c, root=r }
+    end)
+    if ok and d then ESP_Cache[m] = d; return d end
+    return nil
+end
+
+local _cachedMap
+local function ESP_GetMap()
+    if _cachedMap and _cachedMap.Parent then return _cachedMap end
+    local _m = workspace:FindFirstChild("Map")
+    local _ig = _m and _m:FindFirstChild("Ingame")
+    _cachedMap = _ig and _ig:FindFirstChild("Map")
+    return _cachedMap
+end
+local function ESP_UpdateGens()
+    local _gm = ESP_GetMap()
+    if not _gm then ESP_GenRounds = {}; return end
+    local _g = {}
+    for _, _o in ipairs(_gm:GetChildren()) do
+        if _o.Name == "Generator" then table.insert(_g, _o) end
+    end
+    ESP_GenRounds = _g
+end
+task.spawn(function()
+    while not _ShuttingDown do
+        task.wait(1.0)
+        if ESP_CFG.EspGen then pcall(ESP_UpdateGens) end
+    end
+end)
+
+local function ESP_CheckGear(prompt)
+    if not prompt:IsA("ProximityPrompt") then return false end
+    local action = (prompt.ActionText or ""):lower()
+    local obj    = (prompt.ObjectText or ""):lower()
+    return action:find("gear") or obj:find("gear") or action:find("齿轮") or obj:find("齿轮")
+end
+local function ESP_RegisterGear(prompt)
+    if not ESP_CheckGear(prompt) then return end
+    local part = prompt.Parent
+    if part and part:IsA("Attachment") then part = part.Parent end
+    if part and part:IsA("BasePart") then
+        local model = part:FindFirstAncestorOfClass("Model") or part
+        ESP_GearCache[model] = { part=part, prompt=prompt }
+    end
+end
+
+local espItemModels = setmetatable({}, { __mode = "k" })
+local function isEspItem(o)
+    if not (o:IsA("Model") or o:IsA("Tool")) then return false end
+    local n = o.Name:lower()
+    return n:find("medkit") or n:find("bloxy") or n:find("cola")
+end
+
+workspace.DescendantAdded:Connect(function(inst)
+    if inst:IsA("ProximityPrompt") then
+        if ESP_CFG.EspGear then task.defer(ESP_RegisterGear, inst) end
+    elseif isEspItem(inst) then
+        espItemModels[inst] = true
+    end
+end)
+
+task.spawn(function()
+    task.wait(2)
+    pcall(function()
+        for _, inst in ipairs(workspace:GetDescendants()) do
+            if inst:IsA("ProximityPrompt") then pcall(ESP_RegisterGear, inst) end
+        end
+    end)
+    pcall(function()
+        local map = workspace:FindFirstChild("Map")
+        if map then
+            for _, o in ipairs(map:GetDescendants()) do
+                if isEspItem(o) then espItemModels[o] = true end
+            end
+        end
+        for _, o in ipairs(workspace:GetChildren()) do
+            if isEspItem(o) then espItemModels[o] = true end
+        end
+    end)
+end)
+
+task.spawn(function()
+    while not _ShuttingDown do
+        task.wait(1.0)
+        pcall(function()
+            for m in pairs(ESP_Cache) do if not m or not m.Parent then ESP_Drop(m) end end
+        end)
+        local am = {}
+        if ESP_CFG.EspGen then
+            pcall(function()
+                for _, g in ipairs(ESP_GenRounds) do
+                    if g and g.Parent and g:FindFirstChild("Main") then
+                        am[g] = { color=ESP_CFG.generatorColor, text=function()
+                            local p = g:FindFirstChild("Progress") and g.Progress.Value or 0
+                            return string.format("Generator %d%%", p)
+                        end }
+                    end
+                end
+            end)
+        end
+        local pf = workspace:FindFirstChild("Players")
+        if pf then
+            local kf = pf:FindFirstChild("Killers")
+            local sf = pf:FindFirstChild("Survivors")
+            if kf and ESP_CFG.EspKiller then
+                pcall(function()
+                    for _, m in ipairs(kf:GetChildren()) do
+                        if m:IsA("Model") and m ~= ESP_LP.Character then
+                            am[m] = { color=ESP_CFG.killerColor, text=function()
+                                local h = m:FindFirstChildOfClass("Humanoid")
+                                return m.Name .. (h and string.format(" HP:%d", math.floor(h.Health)) or "")
+                            end }
+                        end
+                    end
+                end)
+            end
+            if sf and ESP_CFG.EspSurv then
+                pcall(function()
+                    for _, m in ipairs(sf:GetChildren()) do
+                        if m:IsA("Model") and m ~= ESP_LP.Character then
+                            am[m] = { color=ESP_CFG.survivorColor, text=function()
+                                local h = m:FindFirstChildOfClass("Humanoid")
+                                return m.Name .. (h and string.format(" HP:%d", math.floor(h.Health)) or "")
+                            end }
+                        end
+                    end
+                end)
+            end
+        end
+        if ESP_CFG.EspItem then
+            pcall(function()
+                for o in pairs(espItemModels) do
+                    if not o.Parent then
+                        espItemModels[o] = nil
+                    else
+                        am[o] = { color=ESP_CFG.itemColor, text=function()
+                            local nn = o.Name:lower()
+                            if nn:find("medkit") then return "Medkit"
+                            elseif nn:find("bloxy") or nn:find("cola") then return "Cola"
+                            else return o.Name end
+                        end }
+                    end
+                end
+            end)
+        end
+        if ESP_CFG.EspGear then
+            pcall(function()
+                for model, data in pairs(ESP_GearCache) do
+                    if not model.Parent or not data.part.Parent then
+                        ESP_GearCache[model] = nil
+                        ESP_Drop(model)
+                    else
+                        am[model] = { color=ESP_CFG.gearColor, text=function() return "Gear" end, customRoot=data.part }
+                    end
+                end
+            end)
+        end
+        pcall(function()
+            for m, i in pairs(am) do
+                local d = ESP_Make(m, i.color, i.text, i.customRoot)
+                if d then
+                    if d.hl then
+                        d.hl.FillColor, d.hl.OutlineColor = i.color, i.color
+                        d.hl.FillTransparency    = ESP_CFG.OutlineOnly and 1 or 0.7
+                        d.hl.OutlineTransparency = ESP_CFG.NoOutline  and 1 or 0
+                    end
+                    if d.lbl then
+                        d.lbl.TextColor3 = i.color
+                        pcall(function() d.lbl.Text = i.text() end)
+                    end
+                end
+            end
+            for m in pairs(ESP_Cache) do if not am[m] then ESP_Drop(m) end end
+        end)
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════
+-- FEATURE : STAMINA
+-- ═══════════════════════════════════════════════════════════════
+local Stam = { running=false, thread=nil, mod=nil, saved=nil, Infinite=false }
+
+local function Stam_GetMod()
+    local ok, m = pcall(function() return require(ReplicatedStorage.Systems.Character.Game.Sprinting) end)
+    if ok and m then return m end
+    ok, m = pcall(function()
+        return require(ReplicatedStorage:WaitForChild("Systems"):WaitForChild("Character"):WaitForChild("Game"):WaitForChild("Sprinting"))
+    end)
+    return ok and m or nil
+end
+local function Stam_EnsureMod()
+    if Stam.mod then return Stam.mod end
+    local m = Stam_GetMod()
+    if m then
+        Stam.mod = m
+        Stam.saved = { MaxStamina=m.MaxStamina, SprintSpeed=m.SprintSpeed, StaminaGain=m.StaminaGain,
+            StaminaDrain=m.StaminaDrain, StaminaRegenDelay=m.StaminaRegenDelay, Stamina=m.Stamina }
+    end
+    return m
+end
+local function Stam_ApplyOnce()
+    local m = Stam_EnsureMod(); if not m then return end
+    if Stam.MaxStamina ~= nil then m.MaxStamina = Stam.MaxStamina end
+    if Stam.SprintSpeed ~= nil then m.SprintSpeed = Stam.SprintSpeed end
+    if Stam.StaminaGain ~= nil then m.StaminaGain = Stam.StaminaGain end
+    if Stam.StaminaDrain ~= nil then m.StaminaDrain = Stam.StaminaDrain end
+    if Stam.StaminaRegenDelay ~= nil then m.StaminaRegenDelay = Stam.StaminaRegenDelay end
+    if Stam.MaxStamina and m.Stamina and m.Stamina > Stam.MaxStamina then m.Stamina = Stam.MaxStamina end
+end
+local function Stam_StartLoop()
+    if Stam.running then return end
+    Stam.running = true
+    Stam.thread = task.spawn(function()
+        while Stam.running do
+            task.wait(0.01)
+            local m = Stam.mod
+            if m then
+                pcall(function()
+                    if Stam.MaxStamina ~= nil then m.MaxStamina = Stam.MaxStamina end
+                    if Stam.SprintSpeed ~= nil then m.SprintSpeed = Stam.SprintSpeed end
+                    if Stam.StaminaGain ~= nil then m.StaminaGain = Stam.StaminaGain end
+                    if Stam.StaminaDrain ~= nil then m.StaminaDrain = Stam.StaminaDrain end
+                    if Stam.StaminaRegenDelay ~= nil then m.StaminaRegenDelay = Stam.StaminaRegenDelay end
+                    if Stam.Infinite then
+                        m.Stamina = m.MaxStamina or 1000
+                        if m.StaminaDrain ~= nil then m.StaminaDrain = 0 end
+                    end
+                end)
+            end
+        end
+    end)
+end
+local function Stam_StopLoop()
+    Stam.running = false
+    if Stam.thread then pcall(task.cancel, Stam.thread); Stam.thread = nil end
+end
+local function Stam_SetInfinite(v)
+    Stam.Infinite = v and true or false
+    if Stam.Infinite then Stam_EnsureMod(); Stam_StartLoop()
+    else
+        Stam_StopLoop()
+        if Stam.mod and Stam.saved then
+            local m, s = Stam.mod, Stam.saved
+            if Stam.StaminaDrain ~= nil then m.StaminaDrain = Stam.StaminaDrain
+            elseif s.StaminaDrain ~= nil then m.StaminaDrain = s.StaminaDrain end
+        end
+        Stam_ApplyOnce()
+    end
+end
+local function Stam_SetField(field, v)
+    local n = tonumber(v); if not n then return end
+    Stam[field] = n; Stam_EnsureMod(); Stam_ApplyOnce()
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- FEATURE : AUTO BLOCK  (box now visible regardless of distance)
+-- ═══════════════════════════════════════════════════════════════
+local function IsPlayerKiller()
+    local c = LP.Character
+    return c and c.Parent and c.Parent.Name == "Killers"
+end
+
+-- Best-effort find the actor-ability remote
+local AB_RemoteEvent = nil
+pcall(function()
+    local mods = ReplicatedStorage:FindFirstChild("Modules")
+    local net  = mods and mods:FindFirstChild("Network")
+    local n2   = net and (net:FindFirstChild("Network") or net)
+    if n2 then
+        for _, d in ipairs(n2:GetDescendants()) do
+            if d:IsA("RemoteEvent") then AB_RemoteEvent = d; break end
+        end
+    end
+end)
+
+-- Visual box that is visible from any camera distance
+local function createBlockBox(killer)
+    if not killer or not killer.Parent then return end
+    local hrp = killer:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    -- Fire block (best-effort)
+    pcall(function()
+        if AB_RemoteEvent then
+            AB_RemoteEvent:FireServer(unpack({"UseActorAbility",
+                {buffer.fromstring("\003\005\000\000\000Block")}}))
+        end
+    end)
+
+    -- Create the visible box
+    local box = Instance.new("Part")
+    box.Name  = "AutoBlockBox"
+    box.Size  = Vector3.new(6, 6, 6)
+    box.Anchored, box.CanCollide, box.CanQuery, box.CanTouch = true, false, false, false
+    box.CastShadow, box.Transparency = false, 0.5
+    box.Color = Color3.fromRGB(0, 255, 0)
+    box.Material = Enum.Material.ForceField
+    box.CFrame = hrp.CFrame * CFrame.new(0, 0, -3)
+    box.Parent = workspace
+
+    -- Highlight → visible from any distance
+    local hl = Instance.new("Highlight")
+    hl.Adornee = box
+    hl.FillColor, hl.OutlineColor = Color3.fromRGB(0, 255, 0), Color3.fromRGB(0, 255, 0)
+    hl.FillTransparency, hl.OutlineTransparency = 0.5, 0
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Parent = box
+
+    local conn, start = nil, tick()
+    conn = RunService.Heartbeat:Connect(function()
+        if not box.Parent or not hrp.Parent or tick() - start > 0.5 then
+            if conn then conn:Disconnect() end
+            if box.Parent then box:Destroy() end
+            return
+        end
+        box.CFrame = hrp.CFrame * CFrame.new(0, 0, -3)
+    end)
+end
+
+-- Name-filtered detection
+local BLOCK_NAMES = {
+    "PERFORATING", "LACERATE", "EVISCERATE", "CARVING SLASH",
+    "STAB", "TAG", "SLASH", "ENRAGED SLASH",
+}
+local BLOCK_NAMES_LOWER = {}
+for _, n in ipairs(BLOCK_NAMES) do BLOCK_NAMES_LOWER[n:lower()] = true end
+
+local function nameMatchesBlock(raw)
+    if type(raw) ~= "string" or raw == "" then return false end
+    local l = raw:lower()
+    for bn in pairs(BLOCK_NAMES_LOWER) do
+        if string.find(l, bn, 1, true) then return true end
+    end
+    return false
+end
+
+local BLOCK_ANIM_IDS, BLOCK_SOUND_IDS = {}, {}
+local BLOCK_SOUND_FIELDS = {"Sounds","Sound","SFX","Sfx","SoundEffects","SoundIds"}
+
+local function deepCollect(v, out, hintedMatch)
+    local t = type(v)
+    if t == "number" then
+        if hintedMatch then out[tonumber(v)] = true end; return
+    end
+    if t == "string" then
+        if hintedMatch then
+            local id = tonumber(v:match("%d+"))
+            if id then out[id] = true end
+        end; return
+    end
+    if t ~= "table" then return end
+    local selfName = v.Name or v.name or v.AbilityName or v.Ability
+    local selfMatch = hintedMatch or (type(selfName) == "string" and nameMatchesBlock(selfName))
+    for _, idField in ipairs({"Id","AnimationId","SoundId","AssetId"}) do
+        local raw = v[idField]
+        if raw ~= nil and selfMatch then
+            local id = tonumber(tostring(raw):match("%d+"))
+            if id then out[id] = true end
+        end
+    end
+    for k, sub in pairs(v) do
+        local keyMatch = type(k) == "string" and nameMatchesBlock(k)
+        deepCollect(sub, out, selfMatch or keyMatch)
+    end
+end
+
+local function collectBlockAssets(cfg)
+    if type(cfg) ~= "table" then return end
+    if type(cfg.Animations) == "table" then
+        for name, v in pairs(cfg.Animations) do
+            deepCollect(v, BLOCK_ANIM_IDS, type(name) == "string" and nameMatchesBlock(name))
+        end
+    end
+    for _, field in ipairs(BLOCK_SOUND_FIELDS) do
+        if type(cfg[field]) == "table" then
+            for name, v in pairs(cfg[field]) do
+                deepCollect(v, BLOCK_SOUND_IDS, type(name) == "string" and nameMatchesBlock(name))
+            end
+        end
+    end
+end
+
+local function scanKillerFolder(folder)
+    if not folder then return end
+    for _, sub in ipairs(folder:GetChildren()) do
+        if sub:IsA("Folder") then
+            for _, cfgName in ipairs({"Config", "Behavior"}) do
+                local mod = sub:FindFirstChild(cfgName)
+                if mod and mod:IsA("ModuleScript") then
+                    local ok, data = pcall(require, mod)
+                    if ok then collectBlockAssets(data) end
+                end
+            end
+        end
+    end
+end
+
+local function scanAllKillerAssets()
+    BLOCK_ANIM_IDS, BLOCK_SOUND_IDS = {}, {}
+    local assets = ReplicatedStorage:FindFirstChild("Assets")
+    if not assets then return false end
+    scanKillerFolder(assets:FindFirstChild("Killers"))
+    local skins = assets:FindFirstChild("Skins")
+    local sk = skins and skins:FindFirstChild("Killers")
+    if sk then
+        for _, base in ipairs(sk:GetChildren()) do
+            if base:IsA("Folder") then scanKillerFolder(base) end
+        end
+    end
+    return true
+end
+
+task.spawn(function()
+    while not _ShuttingDown do
+        if scanAllKillerAssets() then break end
+        task.wait(0.5)
+    end
+end)
+task.spawn(function()
+    while not _ShuttingDown do
+        task.wait(15)
+        scanAllKillerAssets()
+    end
+end)
+
+local DEDUP_WINDOW = 0.12
+local lastTriggerAt = {}
+
+-- ⚠ blockDistanceOK gate REMOVED → box visible regardless of distance
+local function tryTrigger(killer)
+    if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
+    local now = os.clock()
+    if lastTriggerAt[killer] and (now - lastTriggerAt[killer]) < DEDUP_WINDOW then return end
+    lastTriggerAt[killer] = now
+    createBlockBox(killer)
+end
+
+local blockHookedKillers = {}
+local hookedHumanoids, hookedAnimators, hookedSounds = {}, {}, {}
+
+local function hookAnimator(animator, killer)
+    if not animator or hookedAnimators[animator] then return end
+    hookedAnimators[animator] = true
+    animator.AnimationPlayed:Connect(function(track)
+        if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
+        local raw = track.Animation and track.Animation.AnimationId or ""
+        local id = tonumber(tostring(raw):match("%d+"))
+        if id and BLOCK_ANIM_IDS[id] then tryTrigger(killer) end
+    end)
+end
+
+local function hookHumanoid(hum, killer)
+    if not hum or hookedHumanoids[hum] then return end
+    hookedHumanoids[hum] = true
+    local anim = hum:FindFirstChildOfClass("Animator")
+    if anim then hookAnimator(anim, killer) end
+    hum.ChildAdded:Connect(function(c)
+        if c:IsA("Animator") then hookAnimator(c, killer) end
+    end)
+end
+
+local function hookSound(s, killer)
+    if not s:IsA("Sound") or hookedSounds[s] then return end
+    hookedSounds[s] = true
+    local function check()
+        if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
+        local id = tonumber(tostring(s.SoundId):match("%d+"))
+        local match = (id and BLOCK_SOUND_IDS[id]) or nameMatchesBlock(s.Name)
+        if match then tryTrigger(killer) end
+    end
+    s.Played:Connect(check)
+    s:GetPropertyChangedSignal("SoundId"):Connect(function()
+        if s.IsPlaying then check() end
+    end)
+end
+
+local function hookKillerFiltered(killer)
+    if not killer or blockHookedKillers[killer] or not killer:IsA("Model") then return end
+    if killer == LP.Character then return end
+    blockHookedKillers[killer] = true
+
+    hookHumanoid(killer:FindFirstChildOfClass("Humanoid"), killer)
+    killer.ChildAdded:Connect(function(c)
+        if c:IsA("Humanoid") then hookHumanoid(c, killer) end
+    end)
+    for _, d in ipairs(killer:GetDescendants()) do
+        if d:IsA("Sound") then hookSound(d, killer) end
+    end
+    killer.DescendantAdded:Connect(function(d)
+        if d:IsA("Sound") then hookSound(d, killer) end
+    end)
+
+    local lastAbility = killer:GetAttribute("AbilityLastUsed") or 0
+    local function onAbilityChange()
+        if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
+        local cur = killer:GetAttribute("AbilityLastUsed") or 0
+        if cur ~= lastAbility then lastAbility = cur end
+        local name = killer:GetAttribute("AbilityName") or killer:GetAttribute("LastAbility")
+            or killer:GetAttribute("CurrentAbility")
+        if type(name) == "string" and nameMatchesBlock(name) then tryTrigger(killer) end
+    end
+    killer:GetAttributeChangedSignal("AbilityLastUsed"):Connect(onAbilityChange)
+    for _, attr in ipairs({"AbilityName","LastAbility","CurrentAbility","LastAbilityName"}) do
+        pcall(function() killer:GetAttributeChangedSignal(attr):Connect(onAbilityChange) end)
+    end
+end
+
+task.spawn(function()
+    while not _ShuttingDown do
+        task.wait(0.5)
+        if _G.AutoBlockEnabled and not IsPlayerKiller() then
+            local pf = Workspace:FindFirstChild("Players")
+            local kf = pf and pf:FindFirstChild("Killers")
+            if kf then
+                for _, k in ipairs(kf:GetChildren()) do
+                    if k:IsA("Model") and k ~= LP.Character then hookKillerFiltered(k) end
+                end
+            end
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════
+-- FEATURE : AIMBOT
+-- ═══════════════════════════════════════════════════════════════
+local GH_Aimbot = {
+    ActiveLock = { IsActive=false, Target=nil, StartTime=0, Mode="", Track=nil },
+    AnimationData = { Guest1337={}, Shedlekey={}, TwoTime={ ["100725497418533"]=true },
+        Chance={}, Pizza={ ["114155003741146"]=true }, JaneDoe={} },
+    AimbotValues = {
+        Guest1337 = { Enabled=false, Distance=50, LockDuration=1.3, Prediction=0 },
+        Shedlekey = { Enabled=false, Distance=29, LockDuration=1.2, Prediction=0 },
+        TwoTime = { Enabled=false, Distance=29, LockDuration=0.9, Prediction=0 },
+        Chance = { Enabled=false, LockDuration=1.5, Prediction=3, FreezeChar=false, Delay=0.3 },
+        Pizza = { Enabled=false, Distance=50, LockDuration=1.2, Prediction=0, TargetMode="Nearest One" },
+        JaneDoe = { Enabled=false, Distance=50, LockDuration=1.1, Prediction=0 }},
+    Selected={}, ActiveAnimLookup={}, LastFinishedTrack=nil,
+    OriginalWalkSpeed=nil, GlobalMode="Character Lock", _renderConn=nil, _built=false,
+}
+
+local function GH_Aimbot_BuildAnimData()
+    local Assets = ReplicatedStorage:FindFirstChild("Assets"); if not Assets then return end
+    local folders = {}
+    local survivors = Assets:FindFirstChild("Survivors"); if survivors then table.insert(folders, survivors) end
+    local skins = Assets:FindFirstChild("Skins")
+    local skinSurv = skins and skins:FindFirstChild("Survivors")
+    if skinSurv then table.insert(folders, skinSurv) end
+    for _, folder in ipairs(folders) do
+        for _, d in ipairs(folder:GetDescendants()) do
+            if d:IsA("ModuleScript") and d.Name == "Config" then
+                local ok, res = pcall(require, d)
+                if ok and type(res) == "table" and type(res.Animations) == "table" then
+                    local a = res.Animations
+                    local function addTo(char, animId)
+                        if animId then
+                            local m = tostring(animId):match("%d+")
+                            if m then GH_Aimbot.AnimationData[char][m] = true end
+                        end
+                    end
+                    addTo("Guest1337", a.Punch); addTo("Guest1337", a.ParryPunch)
+                    addTo("Shedlekey", a.Slash); addTo("JaneDoe", a.Axe); addTo("Chance", a.AimGun)
+                end
+            end
+        end
+    end
+end
+local function GH_Aimbot_RebuildLookup()
+    local lookup = {}
+    if not GH_Aimbot.Selected or #GH_Aimbot.Selected == 0 then GH_Aimbot.ActiveAnimLookup = {}; return end
+    for char, data in pairs(GH_Aimbot.AnimationData) do
+        if GH_Aimbot.AimbotValues[char] and GH_Aimbot.AimbotValues[char].Enabled then
+            for id in pairs(data) do lookup[id] = char end
+        end
+    end
+    GH_Aimbot.ActiveAnimLookup = lookup
+end
+local function GH_Aimbot_ApplySelection()
+    for _, v in pairs(GH_Aimbot.AimbotValues) do v.Enabled = false end
+    if Settings.GlobalAimbotEnabled and GH_Aimbot.Selected and #GH_Aimbot.Selected > 0 then
+        for _, name in ipairs(GH_Aimbot.Selected) do
+            if GH_Aimbot.AimbotValues[name] then GH_Aimbot.AimbotValues[name].Enabled = true end
+        end
+    end
+    GH_Aimbot_RebuildLookup()
+end
+local function GH_Aimbot_GetNearestKiller(maxDist)
+    local p = Workspace:FindFirstChild("Players"); local folder = p and p:FindFirstChild("Killers")
+    local char = LocalPlayer.Character; local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+    if not folder or not myRoot then return nil end
+    local best, bd = nil, maxDist
+    for _, k in ipairs(folder:GetChildren()) do
+        local kr = k:FindFirstChild("HumanoidRootPart"); local kh = k:FindFirstChildOfClass("Humanoid")
+        if kr and kh and kh.Health > 0 then
+            local d = (kr.Position - myRoot.Position).Magnitude
+            if d <= bd then bd = d; best = k end
+        end
+    end
+    return best
+end
+local function GH_Aimbot_GetNearestSurvivor(maxDist, mode)
+    local p = Workspace:FindFirstChild("Players"); local folder = p and p:FindFirstChild("Survivors")
+    local char = LocalPlayer.Character; local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+    if not folder or not myRoot then return nil end
+    local best, bd = nil, (mode == "Lowest HP") and math.huge or maxDist
+    for _, s in ipairs(folder:GetChildren()) do
+        if s ~= char then
+            local sr = s:FindFirstChild("HumanoidRootPart"); local sh = s:FindFirstChildOfClass("Humanoid")
+            if sr and sh and sh.Health > 0 then
+                local d = (sr.Position - myRoot.Position).Magnitude
+                if d <= maxDist then
+                    if mode == "Lowest HP" then
+                        if sh.Health < bd then bd = sh.Health; best = s end
+                    else
+                        if d <= bd then bd = d; best = s end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+local function GH_Aimbot_FreezeChar(char, freeze)
+    local hum = char and char:FindFirstChildOfClass("Humanoid"); if not hum then return end
+    if freeze then
+        GH_Aimbot.OriginalWalkSpeed = GH_Aimbot.OriginalWalkSpeed or hum.WalkSpeed
+        hum.WalkSpeed = 0
+    elseif GH_Aimbot.OriginalWalkSpeed then
+        hum.WalkSpeed = GH_Aimbot.OriginalWalkSpeed
+        GH_Aimbot.OriginalWalkSpeed = nil
+    else hum.WalkSpeed = 16 end
+end
+local function GH_Aimbot_CheckAnimations()
+    local char = LocalPlayer.Character; local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum or next(GH_Aimbot.ActiveAnimLookup) == nil then return nil, nil end
+    for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
+        if track ~= GH_Aimbot.LastFinishedTrack and track.IsPlaying then
+            local id = tostring(track.Animation.AnimationId or ""):match("%d+")
+            local cn = id and GH_Aimbot.ActiveAnimLookup[id]
+            if cn then return cn, track end
+        end
+    end
+    return nil, nil
+end
+local function GH_Aimbot_Start()
+    if GH_Aimbot._built then
+        GH_Aimbot.AimbotValues.Chance.FreezeChar  = Settings.AimbotGH_Chance_FreezeChar
+        GH_Aimbot.AimbotValues.Chance.Delay       = Settings.AimbotGH_Chance_Delay or 0.3
+        GH_Aimbot.AimbotValues.Chance.LockDuration= Settings.AimbotGH_LockDuration_Chance or 1.5
+        GH_Aimbot.AimbotValues.Chance.Prediction  = Settings.AimbotGH_Prediction_Chance or 3
+        GH_Aimbot_ApplySelection()
+        return
+    end
+    GH_Aimbot._built = true
+    GH_Aimbot_BuildAnimData()
+    GH_Aimbot.AimbotValues.Chance.FreezeChar  = Settings.AimbotGH_Chance_FreezeChar
+    GH_Aimbot.AimbotValues.Chance.Delay       = Settings.AimbotGH_Chance_Delay or 0.3
+    GH_Aimbot.AimbotValues.Chance.LockDuration= Settings.AimbotGH_LockDuration_Chance or 1.5
+    GH_Aimbot.AimbotValues.Chance.Prediction  = Settings.AimbotGH_Prediction_Chance or 3
+    GH_Aimbot.GlobalMode = Settings.GlobalAimbotMode
+    GH_Aimbot_ApplySelection()
+
+    local _frame, _cachedChar, _cachedTrack, _chancePending = 0, nil, nil, false
+    GH_Aimbot._renderConn = RunService.RenderStepped:Connect(function()
+        if not GH_Aimbot.Selected or #GH_Aimbot.Selected == 0 then return end
+        if GH_Aimbot.LastFinishedTrack and not GH_Aimbot.LastFinishedTrack.IsPlaying then
+            GH_Aimbot.LastFinishedTrack = nil
+        end
+        if next(GH_Aimbot.ActiveAnimLookup) == nil and not GH_Aimbot.ActiveLock.IsActive and not _chancePending then return end
+        local char = LocalPlayer.Character
+        local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not myRoot then return end
+        if not GH_Aimbot.ActiveLock.IsActive then
+            if hum and hum.AutoRotate == false and not _chancePending then hum.AutoRotate = true end
+            _frame = _frame + 1
+            if _frame >= 3 then _frame = 0; _cachedChar, _cachedTrack = GH_Aimbot_CheckAnimations() end
+            if _cachedChar and _cachedTrack and not _chancePending then
+                local v = GH_Aimbot.AimbotValues[_cachedChar]
+                local target = nil
+                if _cachedChar == "Pizza" then target = GH_Aimbot_GetNearestSurvivor(v.Distance, v.TargetMode or "Nearest One")
+                elseif _cachedChar == "Chance" then target = GH_Aimbot_GetNearestKiller(9999)
+                else
+                    local useMax = (_cachedChar == "Guest1337" or _cachedChar == "JaneDoe")
+                    target = GH_Aimbot_GetNearestKiller(useMax and 9999 or v.Distance)
+                end
+                if target then
+                    local modeName, trackRef = _cachedChar, _cachedTrack
+                    _cachedChar, _cachedTrack = nil, nil
+                    local function activateLock(tgt, mode, track)
+                        if not GH_Aimbot._built or GH_Aimbot.ActiveLock.IsActive then return end
+                        if not tgt or not tgt.Parent then return end
+                        GH_Aimbot.ActiveLock.IsActive = true
+                        GH_Aimbot.ActiveLock.Target = tgt
+                        GH_Aimbot.ActiveLock.StartTime = tick()
+                        GH_Aimbot.ActiveLock.Mode = mode
+                        GH_Aimbot.ActiveLock.Track = track
+                        local c = LocalPlayer.Character
+                        local h = c and c:FindFirstChildOfClass("Humanoid")
+                        if h then h.AutoRotate = false end
+                        if mode == "Chance" and GH_Aimbot.AimbotValues.Chance.FreezeChar then
+                            pcall(GH_Aimbot_FreezeChar, c, true)
+                        end
+                    end
+                    if modeName == "Chance" then
+                        local delay = tonumber(Settings.AimbotGH_Chance_Delay) or tonumber(v and v.Delay) or 0
+                        GH_Aimbot.AimbotValues.Chance.Delay = delay
+                        if delay > 0 then
+                            _chancePending = true
+                            task.delay(delay, function()
+                                _chancePending = false
+                                activateLock(target, modeName, trackRef)
+                            end)
+                        else activateLock(target, modeName, trackRef) end
+                    else activateLock(target, modeName, trackRef) end
+                end
+            end
+            return
+        end
+        local mode = GH_Aimbot.ActiveLock.Mode; local v = GH_Aimbot.AimbotValues[mode]
+        local elapsed = tick() - GH_Aimbot.ActiveLock.StartTime
+        local tgt = GH_Aimbot.ActiveLock.Target
+        local tgtRoot = tgt and tgt:FindFirstChild("HumanoidRootPart")
+        local tgtHum = tgt and tgt:FindFirstChildOfClass("Humanoid")
+        if elapsed > v.LockDuration or not tgtRoot or (tgtHum and tgtHum.Health <= 0) then
+            GH_Aimbot.LastFinishedTrack = GH_Aimbot.ActiveLock.Track
+            GH_Aimbot.ActiveLock.IsActive = false
+            GH_Aimbot.ActiveLock.Target = nil
+            GH_Aimbot.ActiveLock.Track = nil
+            if mode == "Chance" and v.FreezeChar then GH_Aimbot_FreezeChar(char, false) end
+            if hum then hum.AutoRotate = true end
+            return
+        end
+        local pos = tgtRoot.Position; local aimPos = pos; local pred = v.Prediction or 0
+        if pred > 0 and tgtHum and tgtHum.MoveDirection.Magnitude > 0 then
+            aimPos = pos + tgtHum.MoveDirection.Unit * pred
+        end
+        local cf = CFrame.lookAt(myRoot.Position, Vector3.new(aimPos.X, myRoot.Position.Y, aimPos.Z))
+        local function applyLock()
+            if mode == "Chance" then myRoot.CFrame = cf
+            elseif (pos - myRoot.Position).Magnitude < 6 then myRoot.CFrame = cf
+            else myRoot.CFrame = myRoot.CFrame:Lerp(cf, 0.65) end
+        end
+        if GH_Aimbot.GlobalMode == "Char + Cam Lock" then
+            applyLock()
+            local cam = Workspace.CurrentCamera
+            if cam then cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, aimPos), 0.75) end
+        else applyLock() end
+    end)
+end
+local function GH_Aimbot_Stop()
+    GH_Aimbot.ActiveLock.IsActive = false
+    if GH_Aimbot._renderConn then pcall(function() GH_Aimbot._renderConn:Disconnect() end); GH_Aimbot._renderConn = nil end
+    local char = LocalPlayer.Character; local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then pcall(function() hum.AutoRotate = true; hum.WalkSpeed = 16 end) end
+    GH_Aimbot._built = false
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- FEATURE : VEE
+-- ═══════════════════════════════════════════════════════════════
+local Vee = { AutoTrick=false, SkateControl=false, CustomStats=false,
+    Sk8Speed=1.15, Sk8StaminaCost=1.35, Sk8TrickAirborneSpeed=1.42,
+    Sk8BumpPower=11.9, Sk8TrickStamina=4, Sk8TrickCooldown=1,
+    _moduleCache=nil, _behaviorModule=nil }
+
+local function Vee_GetBehaviorFolder()
+    local a = ReplicatedStorage:FindFirstChild("Assets"); if not a then return nil end
+    local s = a:FindFirstChild("Survivors"); if not s then return nil end
+    return s:FindFirstChild("Veeronica")
+end
+local function Vee_GetBehaviorModule()
+    if Vee._behaviorModule then return Vee._behaviorModule end
+    local folder = Vee_GetBehaviorFolder(); if not folder then return nil end
+    local behavior = folder:FindFirstChild("Behavior"); if not behavior then return nil end
+    local ok, m = pcall(function() return require(behavior) end)
+    if ok and type(m) == "table" then Vee._behaviorModule = m; return m end
+    return nil
+end
+local function Vee_CollectModules()
+    local out, seen = {}, {}
+    local behavior = Vee_GetBehaviorModule()
+    if behavior then seen[behavior] = true; table.insert(out, behavior) end
+    local folder = Vee_GetBehaviorFolder()
+    if folder then
+        local cfg = folder:FindFirstChild("Config")
+        if cfg and cfg:IsA("ModuleScript") then
+            local ok, m = pcall(function() return require(cfg) end)
+            if ok and type(m) == "table" and not seen[m] then seen[m] = true; table.insert(out, m) end
+        end
+    end
+    if getgc then
+        pcall(function()
+            for _, t in pairs(getgc(true)) do
+                if type(t) == "table" and not seen[t] and rawget(t, "DisplayName") == "Veeronica" then
+                    seen[t] = true; table.insert(out, t)
+                end
+            end
+        end)
+    end
+    Vee._moduleCache = out
+    return out
+end
+local function Vee_EnsureCache()
+    if not Vee._moduleCache then Vee_CollectModules() end
+    return Vee._moduleCache
+end
+local function Vee_SetAll(key, val)
+    local mods = Vee._moduleCache or Vee_EnsureCache()
+    for _, m in ipairs(mods) do
+        pcall(function() m[key] = val end)
+        pcall(function() rawset(m, key, val) end)
+    end
+end
+local function Vee_ApplyStats(force)
+    if force then Vee._moduleCache = nil; Vee._behaviorModule = nil end
+    Vee_EnsureCache()
+    if Vee.CustomStats then
+        Vee_SetAll("Sk8Speed", Vee.Sk8Speed); Vee_SetAll("Sk8SpeedExhaust", Vee.Sk8Speed)
+        Vee_SetAll("Sk8StaminaCost", Vee.Sk8StaminaCost); Vee_SetAll("Sk8StaminaMultiplier", Vee.Sk8StaminaCost)
+        Vee_SetAll("Sk8TrickAirborneSpeed", Vee.Sk8TrickAirborneSpeed); Vee_SetAll("Sk8BumpPower", Vee.Sk8BumpPower)
+        Vee_SetAll("Sk8BumpChargedPower", Vee.Sk8BumpPower + 3.1); Vee_SetAll("Sk8TrickStamina", Vee.Sk8TrickStamina)
+        Vee_SetAll("Sk8TrickStaminaNerfed", Vee.Sk8TrickStamina); Vee_SetAll("Sk8TrickCooldown", Vee.Sk8TrickCooldown)
+    else
+        Vee_SetAll("Sk8Speed", 1.15); Vee_SetAll("Sk8SpeedExhaust", 1.15)
+        Vee_SetAll("Sk8StaminaCost", 1.35); Vee_SetAll("Sk8StaminaMultiplier", 1.35)
+        Vee_SetAll("Sk8TrickAirborneSpeed", 1.42); Vee_SetAll("Sk8BumpPower", 11.9)
+        Vee_SetAll("Sk8BumpChargedPower", 15); Vee_SetAll("Sk8TrickStamina", 4)
+        Vee_SetAll("Sk8TrickStaminaNerfed", 4); Vee_SetAll("Sk8TrickCooldown", 1)
+    end
+end
+local function Vee_SkateControl(on)
+    local m = Vee_GetBehaviorModule()
+    if m then
+        pcall(function() m.Sk8TurnControl = on and 6.5 or 0.65 end)
+        pcall(function() rawset(m, "Sk8TurnControl", on and 6.5 or 0.65) end)
+    end
+    if getgc then
+        pcall(function()
+            for _, v in pairs(getgc(true)) do
+                if type(v) == "table" and rawget(v, "Sk8TurnControl") ~= nil then
+                    pcall(function() v.Sk8TurnControl = on and 6.5 or 0.65 end)
+                end
+            end
+        end)
+    end
+end
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(2)
+    if Vee.CustomStats then pcall(Vee_ApplyStats) end
+end)
+
+-- Vee auto trick
+local VeerState = { atRunning=false, atMonitors={}, atConn=nil, atRetry=nil }
+local function VeerGetSprintBtn()
+    local ui = LocalPlayer:FindFirstChild("PlayerGui"); if not ui then return nil end
+    local m = ui:FindFirstChild("MainUI"); if not m then return nil end
+    return m:FindFirstChild("SprintingButton", true)
+end
+local function VeerTriggerSprint()
+    local fired = false
+    pcall(function()
+        local btn = VeerGetSprintBtn(); if not btn then return end
+        if getconnections and btn.MouseButton1Down then
+            local cok, conns = pcall(getconnections, btn.MouseButton1Down)
+            if cok and conns then
+                for _, c in pairs(conns) do
+                    local fok = pcall(function() c.Function() end)
+                    if not fok then fok = pcall(function() c:Fire() end) end
+                    if fok then fired = true; break end
+                end
+            end
+        end
+    end)
+    return fired
+end
+local function VeerATGetFolder()
+    local a = ReplicatedStorage:FindFirstChild("Assets"); if not a then return nil end
+    local s = a:FindFirstChild("Survivors"); if not s then return nil end
+    local v = s:FindFirstChild("Veeronica"); if not v then return nil end
+    return v:FindFirstChild("Behavior")
+end
+local function VeerATMonitor(h)
+    if not h or VeerState.atMonitors[h] then return end
+    local conns, prev = {}, false
+    local function check()
+        if not VeerState.atRunning then return end
+        if not h.Parent then
+            for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+            VeerState.atMonitors[h] = nil; return
+        end
+        local ad = h.Adornee
+        local ch = LocalPlayer.Character
+        local cur = (ad and ch and (ad == ch or ad:IsDescendantOf(ch))) and true or false
+        if cur and not prev then pcall(VeerTriggerSprint) end
+        prev = cur
+    end
+    pcall(function() table.insert(conns, h:GetPropertyChangedSignal("Adornee"):Connect(check)) end)
+    pcall(function() table.insert(conns, h.AncestryChanged:Connect(check)) end)
+    VeerState.atMonitors[h] = conns
+    task.spawn(check)
+end
+local function VeerATAttach(f)
+    if not f then return false end
+    for _, o in ipairs(f:GetDescendants()) do
+        if o:IsA("Highlight") then pcall(VeerATMonitor, o) end
+    end
+    if not VeerState.atConn then
+        local ok, conn = pcall(function()
+            return f.DescendantAdded:Connect(function(c)
+                if c:IsA("Highlight") then pcall(VeerATMonitor, c) end
+            end)
+        end)
+        if ok and conn then VeerState.atConn = conn end
+    end
+    return true
+end
+local function VeerATStart()
+    if VeerState.atRunning then return end
+    VeerState.atRunning = true
+    VeerATAttach(VeerATGetFolder())
+    VeerState.atRetry = task.spawn(function()
+        while VeerState.atRunning do
+            task.wait(3)
+            if not VeerState.atRunning then break end
+            VeerATAttach(VeerATGetFolder())
+        end
+    end)
+end
+local function VeerATStop()
+    if not VeerState.atRunning then return end
+    VeerState.atRunning = false
+    if VeerState.atConn then pcall(function() VeerState.atConn:Disconnect() end); VeerState.atConn = nil end
+    if VeerState.atRetry then pcall(task.cancel, VeerState.atRetry); VeerState.atRetry = nil end
+    for _, conns in pairs(VeerState.atMonitors) do
+        if type(conns) == "table" then
+            for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+        end
+    end
+    VeerState.atMonitors = {}
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- FEATURE : GENERATOR SOLVER
+-- ═══════════════════════════════════════════════════════════════
+local GS  = { installed=false, generation=0, lockBoard=nil }
+local GSM = {}
+local function gs_safeRequire(p)
+    if not p then return nil end
+    local ok, res = pcall(function() return require(p) end)
+    return ok and res or nil
+end
+local function gs_loadModules()
+    if GSM.flow and GSM.gear and GSM.connect and GSM.lock and GSM.flowBoard and GSM.lockBoard then return true end
+    local systems = ReplicatedStorage:FindFirstChild("Systems")
+    local playerMod = systems and systems:FindFirstChild("Player")
+    local gameMod = playerMod and playerMod:FindFirstChild("Game")
+    local miniFolder = gameMod and gameMod:FindFirstChild("Minigames")
+    local mods = ReplicatedStorage:FindFirstChild("Modules")
+    local miniMods = mods and mods:FindFirstChild("Minigames")
+    if not miniFolder or not miniMods then return false end
+    GSM.flow     = gs_safeRequire(miniFolder:FindFirstChild("FlowClientMinigame")
+                        and miniFolder.FlowClientMinigame:FindFirstChild("FlowInput"))
+    GSM.gear     = gs_safeRequire(miniFolder:FindFirstChild("GearClientMinigame")
+                        and miniFolder.GearClientMinigame:FindFirstChild("GearInput"))
+    GSM.connect  = gs_safeRequire(miniFolder:FindFirstChild("ConnectClientMinigame")
+                        and miniFolder.ConnectClientMinigame:FindFirstChild("ConnectInput"))
+    GSM.lock     = gs_safeRequire(miniFolder:FindFirstChild("LockClientMinigame")
+                        and miniFolder.LockClientMinigame:FindFirstChild("LockInput"))
+    GSM.flowBoard= gs_safeRequire(miniMods:FindFirstChild("FlowBoard"))
+    GSM.lockBoard= gs_safeRequire(miniMods:FindFirstChild("LockBoard"))
+    return GSM.flow and GSM.gear and GSM.connect and GSM.lock and GSM.flowBoard and GSM.lockBoard
+end
+local function gs_stillSolving(object)
+    return Settings.GS_Enabled and object and not object.Ended
+end
+local function gs_waitForSolver(object)
+    while object and not object.Ended and not Settings.GS_Enabled do task.wait(0.05) end
+    if not (object and not object.Ended and Settings.GS_Enabled) then return false end
+    local started = os.clock()
+    while object and not object.Ended and Settings.GS_Enabled
+        and os.clock() - started < Settings.GS_StartDelay do
+        task.wait(0.05)
+    end
+    return object and not object.Ended and Settings.GS_Enabled
+end
+local function gs_solveFlowBoard(board, FlowBoardModule)
+    local size, pairMap = board.Size, board.Pairs
+    local occupied, answer = {}, {}
+    local directions = { {-1,0},{1,0},{0,-1},{0,1} }
+    local endpointOwner = {}
+    for color, pair in pairs(pairMap) do endpointOwner[pair[1]], endpointOwner[pair[2]] = color, color end
+    local remaining = {}
+    for color in pairs(pairMap) do table.insert(remaining, color) end
+    local function candidates(color, limit)
+        local pair = pairMap[color]
+        local from, target = pair[1], pair[2]
+        local results, path, seen = {}, {from}, {[from] = true}
+        local function distance(cell)
+            local r, c = FlowBoardModule.ToRowCol(size, cell)
+            local tr, tc = FlowBoardModule.ToRowCol(size, target)
+            return math.abs(r - tr) + math.abs(c - tc)
+        end
+        local function walk(cell)
+            if #results >= limit then return end
+            if cell == target then table.insert(results, table.clone(path)); return end
+            local row, col = FlowBoardModule.ToRowCol(size, cell)
+            local nextCells = {}
+            for _, d in ipairs(directions) do
+                local nr, nc = row + d[1], col + d[2]
+                if nr >= 1 and nr <= size and nc >= 1 and nc <= size then
+                    local n = FlowBoardModule.ToIndex(size, nr, nc)
+                    local owner = endpointOwner[n]
+                    if not seen[n] and not occupied[n] and (not owner or (owner == color and n == target)) then
+                        table.insert(nextCells, n)
+                    end
+                end
+            end
+            table.sort(nextCells, function(a, b) return distance(a) < distance(b) end)
+            for _, n in ipairs(nextCells) do
+                seen[n] = true; table.insert(path, n); walk(n)
+                path[#path] = nil; seen[n] = nil
+                if #results >= limit then break end
+            end
+        end
+        walk(from)
+        table.sort(results, function(a, b) return #a < #b end)
+        return results
+    end
+    local function search(colors)
+        if #colors == 0 then return true end
+        local bestIndex, bestPaths
+        for i, color in ipairs(colors) do
+            local list = candidates(color, 300)
+            if #list == 0 then return false end
+            if not bestPaths or #list < #bestPaths then bestIndex, bestPaths = i, list end
+        end
+        local color = colors[bestIndex]
+        local nextColors = table.clone(colors)
+        table.remove(nextColors, bestIndex)
+        for _, path in ipairs(bestPaths) do
+            for _, cell in ipairs(path) do occupied[cell] = true end
+            answer[color] = path
+            if search(nextColors) then return true end
+            answer[color] = nil
+            for _, cell in ipairs(path) do occupied[cell] = nil end
+        end
+        return false
+    end
+    return search(remaining) and answer or nil
+end
+local function gs_install()
+    if GS.installed then return true end
+    if not gs_loadModules() then return false end
+    GS.installed = true
+    local oldLockNew = GSM.lock.new
+    GSM.lockBoard.new = function(...)
+        local board = oldLockNew(...); GS.lockBoard = board; return board
+    end
+    local oldFlowNew = GSM.flow.new
+    GSM.flow.new = function(board, renderer, callbacks)
+        local object = oldFlowNew(board, renderer, callbacks)
+        task.spawn(function()
+            if not gs_waitForSolver(object) then return end
+            task.wait(Settings.GS_FlowDelay)
+            local paths = gs_solveFlowBoard(board, GSM.flowBoard)
+            if not paths then return end
+            for color, path in pairs(paths) do
+                if not gs_stillSolving(object) then return end
+                local drawing = board:Begin(path[1])
+                renderer:Render(); task.wait(Settings.GS_FlowDelay)
+                for index = 2, #path do
+                    if not gs_stillSolving(object) then return end
+                    board:Step(drawing, path[index], 0); renderer:Render(); task.wait(Settings.GS_FlowDelay)
+                end
+                board:Release(drawing, true); renderer:Render(); task.wait(Settings.GS_FlowDelay)
+            end
+            if gs_stillSolving(object) and board:IsSolved() then
+                object:__finish(); callbacks.OnSolved()
+            end
+        end)
+        return object
+    end
+    local oldConnectNew = GSM.connect.new
+    GSM.connect.new = function(board, renderer, callbacks)
+        local object = oldConnectNew(board, renderer, callbacks)
+        task.spawn(function()
+            if not gs_waitForSolver(object) then return end
+            task.wait(Settings.GS_ConnectDelay)
+            for blob in pairs(board.Blobs) do
+                if not gs_stillSolving(object) then return end
+                if not board:GetLink(blob) then
+                    local mate = board:GetMate(blob)
+                    if mate then
+                        board:Connect(blob, mate); renderer:Render(); task.wait(Settings.GS_ConnectDelay)
+                    end
+                end
+            end
+            if gs_stillSolving(object) and board:IsSolved() then
+                object:__finish(); callbacks.OnSolved()
+            end
+        end)
+        return object
+    end
+    local oldGearNew = GSM.gear.new
+    GSM.gear.new = function(getCenter, callbacks, enabled)
+        local object = oldGearNew(getCenter, callbacks, enabled)
+        task.spawn(function()
+            if not gs_waitForSolver(object) then return end
+            task.wait(math.max(0.55, Settings.GS_FlowDelay))
+            for _ = 1, 100 do
+                if not gs_stillSolving(object) then return end
+                callbacks.OnTurn(90); task.wait(Settings.GS_GearDelay)
+            end
+        end)
+        return object
+    end
+    local oldLockNew2 = GSM.lock.new
+    GSM.lock.new = function(ui, callbacks)
+        local object = oldLockNew2(ui, callbacks)
+        local board = GS.lockBoard
+        task.spawn(function()
+            if not gs_waitForSolver(object) then return end
+            while gs_stillSolving(object) and board and not board:IsBroken() do
+                local now = workspace:GetServerTimeNow()
+                if board:IsOnTarget(board:AngleAt(now)) then
+                    callbacks.OnPress(); task.wait(math.max(Settings.GS_LockDelay, Settings.GS_FlowDelay))
+                else RunService.Heartbeat:Wait() end
+            end
+        end)
+        return object
+    end
+    return true
+end
+local function GS_Enable()
+    if not gs_install() then return false end
+    Settings.GS_Enabled = true; GS.generation += 1; return true
+end
+local function GS_Disable()
+    Settings.GS_Enabled = false; GS.generation += 1
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- UI FRAMEWORK  (Platinum Hub)
+-- ═══════════════════════════════════════════════════════════════
 local TITLE_FONT, FONT, SIZE = Enum.Font.Michroma, Enum.Font.BuilderSansMedium, 18
-local BG, CARD   = Color3.fromRGB(14, 15, 20), Color3.fromRGB(28, 30, 39)
+local BG, CARD    = Color3.fromRGB(14, 15, 20), Color3.fromRGB(28, 30, 39)
 local TEXT, MUTED = Color3.fromRGB(235, 238, 245), Color3.fromRGB(130, 136, 152)
 local accent = Color3.fromRGB(170, 200, 255)
 local painters = {}
 local function paint(f) table.insert(painters, f) f() end
 
--- ═══════════════════════════════════════════════════════════════
--- FRAMEWORK (Platinum Hub)
--- ═══════════════════════════════════════════════════════════════
 local function tw(o, props, t, style)
     TS:Create(o, TweenInfo.new(t or 0.25, style or Enum.EasingStyle.Quint), props):Play()
 end
 
 local function new(class, props, parent)
     local o = Instance.new(class)
-    if o:IsA("GuiObject") then o.BorderSizePixel = 0 o.BackgroundColor3 = CARD end
+    if o:IsA("GuiObject") then o.BorderSizePixel = 0; o.BackgroundColor3 = CARD end
     if o:IsA("GuiButton") then o.AutoButtonColor = false end
     if class:match("^Text") then o.Font, o.TextSize, o.TextColor3, o.Text = FONT, SIZE, TEXT, "" end
     for k, v in props do o[k] = v end
@@ -31,7 +1267,7 @@ local function new(class, props, parent)
     return o
 end
 
-local function round(o, r) new("UICorner", {CornerRadius = UDim.new(0, r or 10)}, o) return o end
+local function round(o, r) new("UICorner", {CornerRadius = UDim.new(0, r or 10)}, o); return o end
 
 local function isPress(i)
     return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
@@ -48,7 +1284,7 @@ local function track(obj, began, moved, ended)
         end)
         b = UIS.InputEnded:Connect(function(i)
             if i == input or (mouse and i.UserInputType == input.UserInputType) then
-                a:Disconnect() b:Disconnect()
+                a:Disconnect(); b:Disconnect()
                 if ended then ended() end
             end
         end)
@@ -64,82 +1300,8 @@ local function draggable(handle, target, tap)
     end, function() if tap and not dragged then tap() end end)
 end
 
--- ═══════════════════════════════════════════════════════════════
--- SHARED STATE  (ensure defaults exist)
--- ═══════════════════════════════════════════════════════════════
-_G.Settings = _G.Settings or {}
-local Settings = _G.Settings
-
-_G.ESP_CFG = _G.ESP_CFG or {}
-local ESP_CFG = _G.ESP_CFG
-
-local function ensure(tbl, k, v) if tbl[k] == nil then tbl[k] = v end end
-
--- ESP defaults
-ensure(ESP_CFG, "EspGen",        false)
-ensure(ESP_CFG, "EspKiller",     false)
-ensure(ESP_CFG, "EspSurv",       false)
-ensure(ESP_CFG, "EspItem",       false)
-ensure(ESP_CFG, "EspGear",       false)
-ensure(ESP_CFG, "EspCd",         false)
-ensure(ESP_CFG, "OutlineOnly",   false)
-ensure(ESP_CFG, "NoOutline",     false)
-ensure(ESP_CFG, "killerColor",   Color3.fromRGB(255, 0, 0))
-ensure(ESP_CFG, "survivorColor", Color3.fromRGB(0, 0, 255))
-ensure(ESP_CFG, "generatorColor",Color3.fromRGB(221, 51, 255))
-ensure(ESP_CFG, "itemColor",     Color3.fromRGB(0, 255, 255))
-ensure(ESP_CFG, "gearColor",     Color3.fromRGB(255, 165, 0))
-
--- Stamina defaults
-ensure(Settings, "StamInfinite",       false)
-ensure(Settings, "StamMaxStamina",     100)
-ensure(Settings, "StamSprintSpeed",    26)
-ensure(Settings, "StamStaminaGain",    20)
-ensure(Settings, "StamStaminaDrain",   10)
-ensure(Settings, "StamRegenDelay",     0.5)
-
--- Auto Block defaults
-ensure(Settings, "AutoBlockEnabled",       false)
-ensure(Settings, "AutoBlockMode",          "Default")
-ensure(Settings, "AutoBlockNotifications", true)
-ensure(Settings, "AutoBlockDistance",      15)
-ensure(Settings, "AutoBlock",              false)
-ensure(Settings, "AutoBlockCustom",        false)
-ensure(Settings, "AutoBlockRectangle",     false)
-
--- Aimbot defaults
-ensure(Settings, "GlobalAimbotEnabled",         false)
-ensure(Settings, "GlobalAimbotMode",            "Character Lock")
-ensure(Settings, "AimbotGH_Chance_FreezeChar",  false)
-ensure(Settings, "AimbotGH_Chance_Delay",       0.3)
-ensure(Settings, "AimbotGH_LockDuration_Chance",1.5)
-ensure(Settings, "AimbotGH_Prediction_Chance",  3)
-
--- Vee defaults
-ensure(Settings, "VeeAutoTrick",              false)
-ensure(Settings, "VeeSkateControl",           false)
-ensure(Settings, "VeeCustomStats",            false)
-ensure(Settings, "VeeSk8Speed",               1.15)
-ensure(Settings, "VeeSk8StaminaCost",         1.35)
-ensure(Settings, "VeeSk8TrickAirborneSpeed",  1.42)
-ensure(Settings, "VeeSk8BumpPower",           11.9)
-ensure(Settings, "VeeSk8TrickStamina",        4)
-ensure(Settings, "VeeSk8TrickCooldown",       1)
-
--- Generator defaults
-ensure(Settings, "GS_Enabled",     false)
-ensure(Settings, "GS_StartDelay",  0.1)
-ensure(Settings, "GS_FlowDelay",   0.05)
-ensure(Settings, "GS_ConnectDelay",0.05)
-ensure(Settings, "GS_GearDelay",   0.05)
-ensure(Settings, "GS_LockDelay",   0.05)
-
--- ═══════════════════════════════════════════════════════════════
--- WINDOW
--- ═══════════════════════════════════════════════════════════════
 local gui = new("ScreenGui", {Name = "PlatinumHub", ResetOnSpawn = false,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, player:WaitForChild("PlayerGui"))
-
 local win = round(new("Frame", {Size = UDim2.fromOffset(540, 340),
     AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
     BackgroundColor3 = BG}, gui), 16)
@@ -152,7 +1314,7 @@ end
 local stroke = new("UIStroke", {Thickness = 1.5}, win)
 local spin = new("UIGradient", {}, stroke)
 paint(function()
-    stroke.Color = Color3.new(1, 1, 1)
+    stroke.Color = Color3.new(1,1,1)
     spin.Color = ColorSequence.new({
         ColorSequenceKeypoint.new(0, accent),
         ColorSequenceKeypoint.new(0.5, CARD),
@@ -162,19 +1324,19 @@ end)
 TS:Create(spin, TweenInfo.new(4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1),
     {Rotation = 360}):Play()
 
-local bar = new("Frame", {Size = UDim2.new(1, 0, 0, 48), BackgroundTransparency = 1, Active = true}, win)
+local bar = new("Frame", {Size = UDim2.new(1,0,0,48), BackgroundTransparency = 1, Active = true}, win)
 local title = new("TextLabel", {Text = "PLATINUM HUB", Font = TITLE_FONT,
     Position = UDim2.fromOffset(18, 0), Size = UDim2.fromOffset(220, 48),
     BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left}, bar)
 
-local shine = new("UIGradient", {Offset = Vector2.new(-1, 0), Rotation = 15,
+local shine = new("UIGradient", {Offset = Vector2.new(-1,0), Rotation = 15,
     Color = ColorSequence.new({
         ColorSequenceKeypoint.new(0, MUTED),
-        ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)),
+        ColorSequenceKeypoint.new(0.5, Color3.new(1,1,1)),
         ColorSequenceKeypoint.new(1, MUTED),
     })}, title)
 TS:Create(shine, TweenInfo.new(2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, false, 1),
-    {Offset = Vector2.new(1, 0)}):Play()
+    {Offset = Vector2.new(1,0)}):Play()
 draggable(bar, win)
 
 -- Minimize → orb
@@ -198,10 +1360,8 @@ draggable(orb, orb, function()
     tw(scale, {Scale = fit()}, 0.45, Enum.EasingStyle.Back)
 end)
 
--- ═══════════════════════════════════════════════════════════════
--- TAB SYSTEM
--- ═══════════════════════════════════════════════════════════════
-local marker = round(new("Frame", {Size = UDim2.fromOffset(4, 24), Position = UDim2.fromOffset(8, 63)}, win), 2)
+local marker = round(new("Frame", {Size = UDim2.fromOffset(4, 24),
+    Position = UDim2.fromOffset(8, 63)}, win), 2)
 paint(function() marker.BackgroundColor3 = accent end)
 local tabs = {}
 
@@ -253,7 +1413,7 @@ local function notify(text)
     tw(n, {Position = UDim2.new(1, -256, 1, -16)}, 0.4, Enum.EasingStyle.Back)
     task.delay(2.5, function()
         tw(n, {Position = UDim2.new(1, 10, 1, -16)})
-        task.wait(0.3) n:Destroy()
+        task.wait(0.3); n:Destroy()
     end)
 end
 
@@ -286,11 +1446,7 @@ local function toggle(page, text, on, callback)
             {CornerRadius = UDim.new(0, on and 6 or 11)})
     end
     paint(draw)
-    c.Activated:Connect(function()
-        on = not on
-        draw()
-        callback(on)
-    end)
+    c.Activated:Connect(function() on = not on; draw(); callback(on) end)
 end
 
 local function slider(page, text, min, max, value, callback)
@@ -300,8 +1456,8 @@ local function slider(page, text, min, max, value, callback)
         TextXAlignment = Enum.TextXAlignment.Right}, c)
     local hit = new("TextButton", {Position = UDim2.fromOffset(20, 40),
         Size = UDim2.new(1, -40, 0, 44), BackgroundTransparency = 1}, c)
-    local line = round(new("Frame", {Size = UDim2.new(1, 0, 0, 12),
-        Position = UDim2.new(0, 0, 0.5, -6), BackgroundColor3 = BG}, hit), 6)
+    local line = round(new("Frame", {Size = UDim2.new(1,0,0,12),
+        Position = UDim2.new(0,0,0.5,-6), BackgroundColor3 = BG}, hit), 6)
     local fill = round(new("Frame", {}, line), 6)
     local knob = round(new("Frame", {Size = UDim2.fromOffset(26, 26),
         AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = TEXT}, line), 13)
@@ -322,7 +1478,7 @@ local function slider(page, text, min, max, value, callback)
         page.ScrollingEnabled = true
         tw(knob, {Size = UDim2.fromOffset(26, 26)})
     end)
-    paint(function() fill.BackgroundColor3 = accent num.TextColor3 = accent end)
+    paint(function() fill.BackgroundColor3 = accent; num.TextColor3 = accent end)
     set(value)
 end
 
@@ -333,21 +1489,20 @@ local function dropdown(page, text, options, callback)
         open = v
         tw(c, {Size = UDim2.new(1, -8, 0, v and 50 + #options * 40 or 50)}, 0.35)
     end
-    for i, name in options do
+    for i, name in ipairs(options) do
         local o = new("TextButton", {Text = name, TextColor3 = MUTED,
             Position = UDim2.fromOffset(0, 10 + i * 40),
             Size = UDim2.new(1, 0, 0, 40), BackgroundTransparency = 1}, c)
         o.Activated:Connect(function()
             label.Text = text .. ": " .. name .. "  ▾"
-            show(false)
-            callback(name)
+            show(false); callback(name)
         end)
     end
     c.Activated:Connect(function() show(not open) end)
 end
 
 -- ═══════════════════════════════════════════════════════════════
--- TABS  (in the requested order)
+-- TABS (requested order)
 -- ═══════════════════════════════════════════════════════════════
 local espTab   = addTab("ESP")
 local stamTab  = addTab("Stamina")
@@ -356,133 +1511,84 @@ local aimTab   = addTab("Aimbot")
 local veeTab   = addTab("Vee")
 local genTab   = addTab("Generator")
 
--- ═══════════════════════════════════════════════════════════════
--- ESP
--- ═══════════════════════════════════════════════════════════════
-toggle(espTab, "Show Killers",   ESP_CFG.EspKiller, function(v) ESP_CFG.EspKiller = v end)
-toggle(espTab, "Show Survivors", ESP_CFG.EspSurv,   function(v) ESP_CFG.EspSurv   = v end)
-toggle(espTab, "Show Generators",ESP_CFG.EspGen,    function(v) ESP_CFG.EspGen    = v end)
-toggle(espTab, "Show Items",     ESP_CFG.EspItem,   function(v) ESP_CFG.EspItem   = v end)
-toggle(espTab, "Show Gear",      ESP_CFG.EspGear,   function(v) ESP_CFG.EspGear   = v end)
-toggle(espTab, "Outline Only",   ESP_CFG.OutlineOnly,function(v) ESP_CFG.OutlineOnly = v end)
-toggle(espTab, "No Outline",     ESP_CFG.NoOutline, function(v) ESP_CFG.NoOutline = v end)
+-- ─── ESP ────────────────────────────────────────────────────────
+toggle(espTab, "Show Killers",    ESP_CFG.EspKiller, function(v) ESP_CFG.EspKiller = v end)
+toggle(espTab, "Show Survivors",  ESP_CFG.EspSurv,   function(v) ESP_CFG.EspSurv = v end)
+toggle(espTab, "Show Generators", ESP_CFG.EspGen,    function(v) ESP_CFG.EspGen = v end)
+toggle(espTab, "Show Items",      ESP_CFG.EspItem,   function(v) ESP_CFG.EspItem = v end)
+toggle(espTab, "Show Gear",       ESP_CFG.EspGear,   function(v) ESP_CFG.EspGear = v end)
+toggle(espTab, "Outline Only",    ESP_CFG.OutlineOnly,function(v) ESP_CFG.OutlineOnly = v end)
+toggle(espTab, "No Outline",      ESP_CFG.NoOutline, function(v) ESP_CFG.NoOutline = v end)
 
-local colorMap = {
-    Red    = Color3.fromRGB(255, 0, 0),
-    Green  = Color3.fromRGB(0, 255, 0),
-    Blue   = Color3.fromRGB(0, 0, 255),
-    Yellow = Color3.fromRGB(255, 255, 0),
-    White  = Color3.fromRGB(255, 255, 255),
-    Cyan   = Color3.fromRGB(0, 255, 255),
-    Purple = Color3.fromRGB(180, 0, 255),
-    Pink   = Color3.fromRGB(255, 100, 180),
-}
-dropdown(espTab, "Killer Color", {"Red", "Green", "Blue", "Yellow", "White"}, function(n)
-    ESP_CFG.killerColor = colorMap[n] or Color3.fromRGB(255, 0, 0)
-end)
-dropdown(espTab, "Survivor Color", {"Blue", "Cyan", "Purple", "White", "Pink"}, function(n)
-    ESP_CFG.survivorColor = colorMap[n] or Color3.fromRGB(0, 0, 255)
-end)
-
--- ═══════════════════════════════════════════════════════════════
--- STAMINA
--- ═══════════════════════════════════════════════════════════════
+-- ─── STAMINA ────────────────────────────────────────────────────
 toggle(stamTab, "Infinite Stamina", Settings.StamInfinite, function(v)
-    Settings.StamInfinite = v
-    if _G.Stam_SetInfinite then pcall(_G.Stam_SetInfinite, v) end
+    Settings.StamInfinite = v; Stam_SetInfinite(v)
 end)
 slider(stamTab, "Max Stamina", 50, 500, Settings.StamMaxStamina, function(v)
-    Settings.StamMaxStamina = v
-    if _G.Stam_SetField then pcall(_G.Stam_SetField, "MaxStamina", v) end
+    Settings.StamMaxStamina = v; Stam_SetField("MaxStamina", v)
 end)
 slider(stamTab, "Sprint Speed", 10, 100, Settings.StamSprintSpeed, function(v)
-    Settings.StamSprintSpeed = v
-    if _G.Stam_SetField then pcall(_G.Stam_SetField, "SprintSpeed", v) end
+    Settings.StamSprintSpeed = v; Stam_SetField("SprintSpeed", v)
 end)
 slider(stamTab, "Stamina Gain", 0, 100, Settings.StamStaminaGain, function(v)
-    Settings.StamStaminaGain = v
-    if _G.Stam_SetField then pcall(_G.Stam_SetField, "StaminaGain", v) end
+    Settings.StamStaminaGain = v; Stam_SetField("StaminaGain", v)
 end)
 slider(stamTab, "Stamina Drain", 0, 100, Settings.StamStaminaDrain, function(v)
-    Settings.StamStaminaDrain = v
-    if _G.Stam_SetField then pcall(_G.Stam_SetField, "StaminaDrain", v) end
+    Settings.StamStaminaDrain = v; Stam_SetField("StaminaDrain", v)
 end)
 slider(stamTab, "Regen Delay (x10)", 0, 50,
     math.floor((Settings.StamRegenDelay or 0.5) * 10 + 0.5), function(v)
-    local val = v / 10
-    Settings.StamRegenDelay = val
-    if _G.Stam_SetField then pcall(_G.Stam_SetField, "StaminaRegenDelay", val) end
+    Settings.StamRegenDelay = v / 10; Stam_SetField("StaminaRegenDelay", v / 10)
 end)
 
--- ═══════════════════════════════════════════════════════════════
--- AUTO BLOCK
--- ═══════════════════════════════════════════════════════════════
+-- ─── AUTO BLOCK ─────────────────────────────────────────────────
 local function applyAutoBlockMode()
     local m = Settings.AutoBlockMode or "Default"
-    Settings.AutoBlock         = (m == "Default")
-    Settings.AutoBlockRectangle= (m == "Rectangle")
-    Settings.AutoBlockCustom   = (m == "Custom Zone")
+    Settings.AutoBlock          = (m == "Default")
+    Settings.AutoBlockRectangle = (m == "Rectangle")
+    Settings.AutoBlockCustom    = (m == "Custom Zone")
 end
-
-toggle(blockTab, "Enable Auto Block", Settings.AutoBlockEnabled, function(v)
-    Settings.AutoBlockEnabled = v
+toggle(blockTab, "Enable Auto Block", _G.AutoBlockEnabled, function(v)
     _G.AutoBlockEnabled = v
-    if v then
-        applyAutoBlockMode()
+    Settings.AutoBlockEnabled = v
+    if v then applyAutoBlockMode()
     else
         Settings.AutoBlock = false
         Settings.AutoBlockRectangle = false
         Settings.AutoBlockCustom = false
     end
-    if _G.ab_requestState then pcall(_G.ab_requestState, v) end
 end)
 dropdown(blockTab, "Mode", {"Default", "Rectangle", "Custom Zone"}, function(n)
     Settings.AutoBlockMode = n
-    if Settings.AutoBlockEnabled then
-        applyAutoBlockMode()
-        if _G.ab_requestState then pcall(_G.ab_requestState, true) end
-    end
+    if _G.AutoBlockEnabled then applyAutoBlockMode() end
 end)
-toggle(blockTab, "Notifications", Settings.AutoBlockNotifications, function(v)
+toggle(blockTab, "Notifications", true, function(v)
     Settings.AutoBlockNotifications = v
 end)
 slider(blockTab, "Block Distance", 5, 30, Settings.AutoBlockDistance, function(v)
     Settings.AutoBlockDistance = v
 end)
 
--- ═══════════════════════════════════════════════════════════════
--- AIMBOT
--- ═══════════════════════════════════════════════════════════════
+-- ─── AIMBOT ─────────────────────────────────────────────────────
 toggle(aimTab, "Enable Aimbot", Settings.GlobalAimbotEnabled, function(v)
     Settings.GlobalAimbotEnabled = v
-    if v and _G.GH_Aimbot_Start then
-        pcall(_G.GH_Aimbot_Start)
-        if _G.GH_Aimbot_ApplySelection then pcall(_G.GH_Aimbot_ApplySelection) end
-    elseif not v and _G.GH_Aimbot_Stop then
-        pcall(_G.GH_Aimbot_Stop)
-    end
+    if v then pcall(GH_Aimbot_Start)
+    else pcall(GH_Aimbot_Stop) end
 end)
 dropdown(aimTab, "Mode", {"Character Lock", "Char + Cam Lock"}, function(n)
     Settings.GlobalAimbotMode = n
-    if _G.GH_Aimbot then _G.GH_Aimbot.GlobalMode = n end
+    GH_Aimbot.GlobalMode = n
 end)
-
-for _, charName in ipairs({"Guest1337", "Shedlekey", "TwoTime", "Chance", "Pizza", "JaneDoe"}) do
+for _, charName in ipairs({"Guest1337","Shedlekey","TwoTime","Chance","Pizza","JaneDoe"}) do
     toggle(aimTab, "Lock: " .. charName, false, function(v)
-        if not _G.GH_Aimbot then return end
-        local sel = _G.GH_Aimbot.Selected
-        if not sel then return end
+        local sel = GH_Aimbot.Selected
         local found
         for i, n in ipairs(sel) do if n == charName then found = i break end end
-        if v and not found then
-            table.insert(sel, charName)
-        elseif not v and found then
-            table.remove(sel, found)
-        end
-        if _G.GH_Aimbot_ApplySelection then pcall(_G.GH_Aimbot_ApplySelection) end
+        if v and not found then table.insert(sel, charName)
+        elseif not v and found then table.remove(sel, found) end
+        GH_Aimbot_ApplySelection()
     end)
 end
-
 toggle(aimTab, "Chance: Freeze Character", Settings.AimbotGH_Chance_FreezeChar, function(v)
     Settings.AimbotGH_Chance_FreezeChar = v
 end)
@@ -498,74 +1604,47 @@ slider(aimTab, "Chance: Prediction", 0, 10, Settings.AimbotGH_Prediction_Chance 
     Settings.AimbotGH_Prediction_Chance = v
 end)
 
--- ═══════════════════════════════════════════════════════════════
--- VEE
--- ═══════════════════════════════════════════════════════════════
+-- ─── VEE ────────────────────────────────────────────────────────
 toggle(veeTab, "Auto Trick", Settings.VeeAutoTrick, function(v)
-    Settings.VeeAutoTrick = v
-    if v and _G.Vee_ATStart then pcall(_G.Vee_ATStart)
-    elseif not v and _G.Vee_ATStop then pcall(_G.Vee_ATStop) end
+    Settings.VeeAutoTrick = v; Vee.AutoTrick = v
+    if v then VeerATStart() else VeerATStop() end
 end)
 toggle(veeTab, "Skate Control", Settings.VeeSkateControl, function(v)
-    Settings.VeeSkateControl = v
-    if _G.Vee_SkateControl then pcall(_G.Vee_SkateControl, v) end
+    Settings.VeeSkateControl = v; Vee.SkateControl = v
+    Vee_SkateControl(v)
 end)
 toggle(veeTab, "Custom Stats", Settings.VeeCustomStats, function(v)
-    Settings.VeeCustomStats = v
-    if _G.Vee then _G.Vee.CustomStats = v end
-    if _G.Vee_ApplyStats then pcall(_G.Vee_ApplyStats) end
+    Settings.VeeCustomStats = v; Vee.CustomStats = v
+    Vee_ApplyStats()
 end)
-
-local function veeApply() if _G.Vee_ApplyStats then pcall(_G.Vee_ApplyStats) end end
-
 slider(veeTab, "Sk8 Speed (x100)", 50, 300,
     math.floor((Settings.VeeSk8Speed or 1.15) * 100 + 0.5), function(v)
-    Settings.VeeSk8Speed = v / 100
-    if _G.Vee then _G.Vee.Sk8Speed = v / 100 end
-    veeApply()
+    Settings.VeeSk8Speed = v / 100; Vee.Sk8Speed = v / 100; Vee_ApplyStats()
 end)
 slider(veeTab, "Sk8 Stamina Cost (x100)", 50, 300,
     math.floor((Settings.VeeSk8StaminaCost or 1.35) * 100 + 0.5), function(v)
-    Settings.VeeSk8StaminaCost = v / 100
-    if _G.Vee then _G.Vee.Sk8StaminaCost = v / 100 end
-    veeApply()
+    Settings.VeeSk8StaminaCost = v / 100; Vee.Sk8StaminaCost = v / 100; Vee_ApplyStats()
 end)
 slider(veeTab, "Sk8 Trick Airborne Speed (x100)", 50, 300,
     math.floor((Settings.VeeSk8TrickAirborneSpeed or 1.42) * 100 + 0.5), function(v)
-    Settings.VeeSk8TrickAirborneSpeed = v / 100
-    if _G.Vee then _G.Vee.Sk8TrickAirborneSpeed = v / 100 end
-    veeApply()
+    Settings.VeeSk8TrickAirborneSpeed = v / 100; Vee.Sk8TrickAirborneSpeed = v / 100; Vee_ApplyStats()
 end)
 slider(veeTab, "Sk8 Bump Power (x10)", 0, 300,
     math.floor((Settings.VeeSk8BumpPower or 11.9) * 10 + 0.5), function(v)
-    Settings.VeeSk8BumpPower = v / 10
-    if _G.Vee then _G.Vee.Sk8BumpPower = v / 10 end
-    veeApply()
+    Settings.VeeSk8BumpPower = v / 10; Vee.Sk8BumpPower = v / 10; Vee_ApplyStats()
 end)
 slider(veeTab, "Sk8 Trick Stamina", 0, 20,
     Settings.VeeSk8TrickStamina or 4, function(v)
-    Settings.VeeSk8TrickStamina = v
-    if _G.Vee then _G.Vee.Sk8TrickStamina = v end
-    veeApply()
+    Settings.VeeSk8TrickStamina = v; Vee.Sk8TrickStamina = v; Vee_ApplyStats()
 end)
 slider(veeTab, "Sk8 Trick Cooldown (x10)", 0, 100,
     math.floor((Settings.VeeSk8TrickCooldown or 1) * 10 + 0.5), function(v)
-    Settings.VeeSk8TrickCooldown = v / 10
-    if _G.Vee then _G.Vee.Sk8TrickCooldown = v / 10 end
-    veeApply()
+    Settings.VeeSk8TrickCooldown = v / 10; Vee.Sk8TrickCooldown = v / 10; Vee_ApplyStats()
 end)
 
--- ═══════════════════════════════════════════════════════════════
--- GENERATOR
--- ═══════════════════════════════════════════════════════════════
+-- ─── GENERATOR ──────────────────────────────────────────────────
 toggle(genTab, "Enable Generator Solver", Settings.GS_Enabled, function(v)
-    if v then
-        if _G.GS_Enable then pcall(_G.GS_Enable)
-        else Settings.GS_Enabled = true end
-    else
-        if _G.GS_Disable then pcall(_G.GS_Disable)
-        else Settings.GS_Enabled = false end
-    end
+    if v then GS_Enable() else GS_Disable() end
 end)
 slider(genTab, "Start Delay (x100)", 0, 100,
     math.floor((Settings.GS_StartDelay or 0.1) * 100 + 0.5), function(v)
@@ -589,6 +1668,6 @@ slider(genTab, "Lock Delay (x100)", 0, 100,
 end)
 
 -- ═══════════════════════════════════════════════════════════════
--- INIT
+-- STARTUP
 -- ═══════════════════════════════════════════════════════════════
 tw(scale, {Scale = fit()}, 0.6, Enum.EasingStyle.Back)
