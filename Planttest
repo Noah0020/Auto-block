@@ -55,186 +55,153 @@ end
 -- FEATURE : AUTO BLOCK  +  HDT
 -- ═══════════════════════════════════════════════════════════════
 
--- Best-effort find actor-ability remote
+local Debris = game:GetService("Debris")
+local HDT_Trigger -- filled in by the HDT section below
+
+-- ── remote: looked up lazily EVERY time it's needed ─────────────────────────────
+-- (it used to be found once at load; if the game rebuilt its network folder between rounds the
+--  cached remote was dead and the block silently never fired again)
 local AB_RemoteEvent = nil
-pcall(function()
+local function getBlockRemote()
+    if AB_RemoteEvent and AB_RemoteEvent.Parent then return AB_RemoteEvent end
+    AB_RemoteEvent = nil
     local mods = ReplicatedStorage:FindFirstChild("Modules")
     local net  = mods and mods:FindFirstChild("Network")
     local n2   = net and (net:FindFirstChild("Network") or net)
     if n2 then
+        local r = n2:FindFirstChild("RemoteEvent")
+        if r and r:IsA("RemoteEvent") then AB_RemoteEvent = r; return r end
         for _, d in ipairs(n2:GetDescendants()) do
-            if d:IsA("RemoteEvent") then AB_RemoteEvent = d; break end
+            if d:IsA("RemoteEvent") then AB_RemoteEvent = d; return d end
         end
     end
-end)
-
--- Create the box for a killer attack. Visible regardless of distance.
--- Block remote fires ONLY when player is physically inside the box.
-local function createBlockBox(killer)
-    if not killer or not killer.Parent then return end
-    local hrp = killer:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
-
-    local mult     = tonumber(Settings.BoxMultiply) or 1
-    local dist     = tonumber(Settings.BoxDistance) or 3
-    local showBox  = Settings.ShowBlockBox ~= false
-
-    local size     = Vector3.new(6, 6, 6) * mult
-    local offsetCF = CFrame.new(0, 0, -dist)
-
-    local box = Instance.new("Part")
-    box.Name = "AutoBlockBox"
-    box.Size = size
-    box.Anchored, box.CanCollide = true, false
-    box.CanQuery, box.CanTouch  = false, false
-    box.CastShadow = false
-    box.Transparency = showBox and 0.5 or 1
-    box.Color        = Color3.fromRGB(0, 255, 0)
-    box.Material     = Enum.Material.ForceField
-    box.CFrame       = hrp.CFrame * offsetCF
-    box.Parent       = workspace
-
-    if showBox then
-        local hl = Instance.new("Highlight")
-        hl.Adornee = box
-        hl.FillColor, hl.OutlineColor = Color3.fromRGB(0, 255, 0), Color3.fromRGB(0, 255, 0)
-        hl.FillTransparency, hl.OutlineTransparency = 0.5, 0
-        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        hl.Parent = box
-    end
-
-    local op = OverlapParams.new()
-    op.FilterType = Enum.RaycastFilterType.Exclude
-    op.FilterDescendantsInstances = { killer, box }
-
-    local start   = tick()
-    local blocked = false
-    local duration = 0.4
-    local conn
-
-    conn = RunService.Heartbeat:Connect(function()
-        if not box.Parent or not hrp.Parent or tick() - start > duration then
-            if conn then conn:Disconnect() end
-            if box.Parent then box:Destroy() end
-            return
-        end
-        box.CFrame = hrp.CFrame * offsetCF
-
-        -- Player-in-box check → only then fire Block
-        if not blocked then
-            local found = false
-            for _, part in ipairs(workspace:GetPartsInPart(box, op)) do
-                local hum = part.Parent and part.Parent:FindFirstChildOfClass("Humanoid")
-                if hum and hum.Health > 0
-                    and Players:GetPlayerFromCharacter(hum.Parent) == LocalPlayer then
-                    found = true; break
-                end
-            end
-            if found then
-                blocked = true
-                for _ = 1, 4 do
-                    pcall(function()
-                        if AB_RemoteEvent then
-                            AB_RemoteEvent:FireServer(unpack({"UseActorAbility",
-                                {buffer.fromstring("\003\005\000\000\000Block")}}))
-                        end
-                    end)
-                end
-            end
-        end
-    end)
+    return nil
 end
 
--- Ability-name detection (from Config/Behavior scan)
-local BLOCK_NAMES = {
-    "PERFORATING", "LACERATE", "EVISCERATE", "CARVING SLASH",
-    "STAB", "TAG", "SLASH", "ENRAGED SLASH",
-}
-local BLOCK_NAMES_LOWER = {}
-for _, n in ipairs(BLOCK_NAMES) do BLOCK_NAMES_LOWER[n:lower()] = true end
+-- ONE block per attack (it used to fire 4x in a row, which is what locked your other abilities)
+local lastBlockAt = 0
+local function fireBlockOnce()
+    if os.clock() - lastBlockAt < 0.45 then return false end
+    local r = getBlockRemote()
+    if not r then return false end
+    local ok = pcall(function()
+        r:FireServer("UseActorAbility", { buffer.fromstring("\003\005\000\000\000Block") })
+    end)
+    if ok then
+        lastBlockAt = os.clock()
+        if HDT_Trigger then HDT_Trigger() end
+    end
+    return ok
+end
 
+-- ── name matching (case-insensitive, whole word) ────────────────────────────────
+local BLOCK_NAMES = {
+    "Slash", "Tag", "Stab", "Carving Slash", "Eviscerate", "Lacerate",
+    "Perforating", "Enraged Slash", "M1",
+}
+
+local function normalizeName(s)
+    if type(s) ~= "string" then return "" end
+    s = s:gsub("(%l)(%u)", "%1 %2")
+    s = s:gsub("(%u+)(%u%l)", "%1 %2")
+    s = s:lower()
+    s = s:gsub("[^%w]+", " ")
+    s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    return s
+end
+
+local BLOCK_PATTERNS = {}
+for _, n in ipairs(BLOCK_NAMES) do
+    local nn = normalizeName(n)
+    if nn ~= "" then BLOCK_PATTERNS[#BLOCK_PATTERNS + 1] = " " .. nn .. " " end
+end
+
+-- "Slash" matches "Carving Slash" / "SLASH", but NOT "Backslash" or "Stable"
 local function nameMatchesBlock(raw)
     if type(raw) ~= "string" or raw == "" then return false end
-    local l = raw:lower()
-    for bn in pairs(BLOCK_NAMES_LOWER) do
-        if string.find(l, bn, 1, true) then return true end
+    local l = " " .. normalizeName(raw) .. " "
+    for _, pat in ipairs(BLOCK_PATTERNS) do
+        if string.find(l, pat, 1, true) then return true end
     end
     return false
 end
 
-local BLOCK_ANIM_IDS, BLOCK_SOUND_IDS = {}, {}
-local BLOCK_SOUND_FIELDS = {"Sounds","Sound","SFX","Sfx","SoundEffects","SoundIds"}
+-- ── asset IDs: string keys everywhere, real IDs only (5+ digits), merge-only scanning ──
+local function idKey(v)
+    if v == nil then return nil end
+    return tostring(v):match("%d%d%d%d%d+")
+end
 
-local function deepCollect(v, out, hinted)
-    local t = type(v)
-    if t == "number" then
-        if hinted then out[tonumber(v)] = true end; return
-    end
-    if t == "string" then
-        if hinted then
-            local id = tonumber(v:match("%d+"))
-            if id then out[id] = true end
-        end; return
-    end
-    if t ~= "table" then return end
-    local selfName = v.Name or v.name or v.AbilityName or v.Ability
-    local selfMatch = hinted or (type(selfName) == "string" and nameMatchesBlock(selfName))
-    for _, idField in ipairs({"Id","AnimationId","SoundId","AssetId"}) do
-        local raw = v[idField]
-        if raw ~= nil and selfMatch then
-            local id = tonumber(tostring(raw):match("%d+"))
-            if id then out[id] = true end
+local BLOCK_ANIM_IDS, BLOCK_SOUND_IDS = {}, {}
+local BLOCK_SOUND_FIELDS = {"Sounds", "Sound", "SFX", "Sfx", "SoundEffects", "SoundIds"}
+
+local function extractIds(v, out, depth)
+    depth = depth or 0
+    if v == nil or depth > 8 then return out end
+    local t = typeof(v)
+    if t == "string" or t == "number" then
+        local k = idKey(v); if k then out[k] = true end
+    elseif t == "table" then
+        for _, child in pairs(v) do extractIds(child, out, depth + 1) end
+    elseif t == "Instance" then
+        if v:IsA("Animation") then
+            local k = idKey(v.AnimationId); if k then out[k] = true end
+        elseif v:IsA("Sound") then
+            local k = idKey(v.SoundId); if k then out[k] = true end
         end
     end
-    for k, sub in pairs(v) do
-        local keyMatch = type(k) == "string" and nameMatchesBlock(k)
-        deepCollect(sub, out, selfMatch or keyMatch)
+    return out
+end
+
+-- only entries whose NAME matches an M1 name are learned (the old code learned whole arrays)
+local function collectNamedAssets(container, out)
+    if type(container) ~= "table" then return end
+    for key, value in pairs(container) do
+        local label
+        if type(key) == "string" then
+            label = key
+        elseif type(value) == "table" then
+            label = value.Name or value.AnimationName or value.AbilityName or value.SoundName
+        end
+        if nameMatchesBlock(label) then extractIds(value, out) end
     end
 end
 
 local function collectBlockAssets(cfg)
     if type(cfg) ~= "table" then return end
-    if type(cfg.Animations) == "table" then
-        for name, v in pairs(cfg.Animations) do
-            deepCollect(v, BLOCK_ANIM_IDS, type(name) == "string" and nameMatchesBlock(name))
-        end
+    if type(cfg.Animations) == "table" then collectNamedAssets(cfg.Animations, BLOCK_ANIM_IDS) end
+    for _, f in ipairs({"M1", "M1s", "BasicAttack", "BasicAttacks", "Melee"}) do
+        if cfg[f] ~= nil then extractIds(cfg[f], BLOCK_ANIM_IDS) end
     end
-    for _, field in ipairs(BLOCK_SOUND_FIELDS) do
-        if type(cfg[field]) == "table" then
-            for name, v in pairs(cfg[field]) do
-                deepCollect(v, BLOCK_SOUND_IDS, type(name) == "string" and nameMatchesBlock(name))
+    for _, f in ipairs(BLOCK_SOUND_FIELDS) do
+        if type(cfg[f]) == "table" then collectNamedAssets(cfg[f], BLOCK_SOUND_IDS) end
+    end
+end
+
+local loadedModules = setmetatable({}, { __mode = "k" })
+local CFG_NAMES = { Config = true, Behavior = true, Abilities = true, Stats = true }
+
+local function scanRoot(root)
+    if not root then return end
+    for _, d in ipairs(root:GetDescendants()) do
+        if d:IsA("ModuleScript") and CFG_NAMES[d.Name] and not loadedModules[d] then
+            local ok, data = pcall(require, d)
+            if ok and type(data) == "table" then
+                loadedModules[d] = true
+                collectBlockAssets(data)
             end
         end
     end
 end
 
-local function scanKillerFolder(folder)
-    if not folder then return end
-    for _, sub in ipairs(folder:GetChildren()) do
-        if sub:IsA("Folder") then
-            for _, cfgName in ipairs({"Config", "Behavior"}) do
-                local mod = sub:FindFirstChild(cfgName)
-                if mod and mod:IsA("ModuleScript") then
-                    local ok, data = pcall(require, mod)
-                    if ok then collectBlockAssets(data) end
-                end
-            end
-        end
-    end
-end
-
+-- NEVER wipes the tables (the old version cleared them first, so if Assets was missing for a
+-- moment after a round the block list stayed empty and auto block was dead)
 local function scanAllKillerAssets()
-    BLOCK_ANIM_IDS, BLOCK_SOUND_IDS = {}, {}
     local assets = ReplicatedStorage:FindFirstChild("Assets")
     if not assets then return false end
-    scanKillerFolder(assets:FindFirstChild("Killers"))
+    scanRoot(assets:FindFirstChild("Killers"))
     local skins = assets:FindFirstChild("Skins")
-    local sk = skins and skins:FindFirstChild("Killers")
-    if sk then
-        for _, base in ipairs(sk:GetChildren()) do
-            if base:IsA("Folder") then scanKillerFolder(base) end
-        end
-    end
+    scanRoot(skins and skins:FindFirstChild("Killers"))
     return true
 end
 
@@ -243,117 +210,250 @@ task.spawn(function()
         if scanAllKillerAssets() then break end
         task.wait(0.5)
     end
-end)
-task.spawn(function()
     while not _ShuttingDown do
-        task.wait(15)
-        scanAllKillerAssets()
+        task.wait(30)
+        pcall(scanAllKillerAssets)
     end
 end)
 
-local DEDUP_WINDOW = 0.12
-local lastTriggerAt = {}
+-- ── the box ────────────────────────────────────────────────────────────────────
+local COLOR_IN, COLOR_OUT = Color3.fromRGB(0, 255, 0), Color3.fromRGB(255, 50, 50)
 
-local function tryTrigger(killer)
+local function pointInBox(worldPos, boxCF, boxSize)
+    local p = boxCF:PointToObjectSpace(worldPos)
+    local half = boxSize * 0.5
+    return math.abs(p.X) <= half.X and math.abs(p.Y) <= half.Y and math.abs(p.Z) <= half.Z
+end
+
+local function runBox(killer, holder)
+    local hrp = killer:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local mult     = tonumber(Settings.BoxMultiply) or 1
+    local dist     = tonumber(Settings.BoxDistance) or 3
+    local showBox  = Settings.ShowBlockBox ~= false
+    local size     = Vector3.new(6, 6, 6) * mult
+    local offsetCF = CFrame.new(0, 0, -dist)
+
+    local box, hl
+    if showBox then
+        box = Instance.new("Part")
+        box.Name = "AutoBlockBox"
+        box.Size = size
+        box.Anchored, box.CanCollide = true, false
+        box.CanQuery, box.CanTouch = false, false
+        box.CastShadow = false
+        box.Transparency = 0.5
+        box.Color = COLOR_OUT
+        box.Material = Enum.Material.ForceField
+        box.CFrame = hrp.CFrame * offsetCF
+        box.Parent = workspace
+        holder.box = box
+        Debris:AddItem(box, 2) -- safety net, the box can never get stuck on screen
+        hl = Instance.new("Highlight")
+        hl.Adornee = box
+        hl.FillColor, hl.OutlineColor = COLOR_OUT, COLOR_OUT
+        hl.FillTransparency, hl.OutlineTransparency = 0.5, 0
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.Parent = box
+    end
+
+    local start, blocked = os.clock(), false
+    while os.clock() - start < 0.4 do
+        if not killer.Parent or not hrp.Parent or IsPlayerKiller() then break end
+        local boxCF = hrp.CFrame * offsetCF
+
+        -- plain geometry test: doesn't depend on CanQuery / collision groups of your character
+        -- (GetPartsInPart could silently find nothing after a round and the block never fired)
+        local char = LP.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum  = char and char:FindFirstChildOfClass("Humanoid")
+        local inBox = false
+        if root and (not hum or hum.Health > 0) then
+            inBox = pointInBox(root.Position, boxCF, size)
+            if not inBox then
+                for _, n in ipairs({"UpperTorso", "Torso", "Head", "LowerTorso"}) do
+                    local p = char:FindFirstChild(n)
+                    if p and p:IsA("BasePart") and pointInBox(p.Position, boxCF, size) then inBox = true; break end
+                end
+            end
+        end
+
+        if box then
+            box.CFrame = boxCF
+            local col = inBox and COLOR_IN or COLOR_OUT
+            box.Color = col
+            hl.FillColor, hl.OutlineColor = col, col
+        end
+
+        if inBox and not blocked then
+            if fireBlockOnce() then blocked = true end
+        end
+        RunService.Heartbeat:Wait()
+    end
+end
+
+local activeBox = setmetatable({}, { __mode = "k" })
+local function createBlockBox(killer)
+    if not killer or not killer.Parent then return end
     if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
+    -- one box per attack; the timestamp EXPIRES so a box can never get stuck "active"
     local now = os.clock()
-    if lastTriggerAt[killer] and (now - lastTriggerAt[killer]) < DEDUP_WINDOW then return end
-    lastTriggerAt[killer] = now
-    createBlockBox(killer)
-end
-
-local blockHookedKillers = {}
-local hookedHumanoids, hookedAnimators, hookedSounds = {}, {}, {}
-
-local function hookAnimator(animator, killer)
-    if not animator or hookedAnimators[animator] then return end
-    hookedAnimators[animator] = true
-    animator.AnimationPlayed:Connect(function(track)
-        if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
-        local raw = track.Animation and track.Animation.AnimationId or ""
-        local id = tonumber(tostring(raw):match("%d+"))
-        if id and BLOCK_ANIM_IDS[id] then tryTrigger(killer) end
+    if activeBox[killer] and now - activeBox[killer] < 1.2 then return end
+    activeBox[killer] = now
+    task.spawn(function()
+        local holder = {}
+        pcall(runBox, killer, holder)
+        if holder.box then pcall(function() holder.box:Destroy() end) end
+        activeBox[killer] = nil
     end)
 end
-local function hookHumanoid(hum, killer)
-    if not hum or hookedHumanoids[hum] then return end
-    hookedHumanoids[hum] = true
-    local anim = hum:FindFirstChildOfClass("Animator")
-    if anim then hookAnimator(anim, killer) end
-    hum.ChildAdded:Connect(function(c)
-        if c:IsA("Animator") then hookAnimator(c, killer) end
-    end)
-end
-local function hookSound(s, killer)
-    if not s:IsA("Sound") or hookedSounds[s] then return end
-    hookedSounds[s] = true
-    local function check()
-        if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
-        local id = tonumber(tostring(s.SoundId):match("%d+"))
-        local match = (id and BLOCK_SOUND_IDS[id]) or nameMatchesBlock(s.Name)
-        if match then tryTrigger(killer) end
+
+-- ── killer hooks (per killer, fully cleaned up, so the next round hooks fresh) ──
+local hookedKillers = setmetatable({}, { __mode = "k" }) -- killer -> connection list
+
+local function disconnectKiller(killer)
+    local list = hookedKillers[killer]
+    if list then
+        for _, c in ipairs(list) do pcall(function() c:Disconnect() end) end
     end
-    s.Played:Connect(check)
-    s:GetPropertyChangedSignal("SoundId"):Connect(function()
-        if s.IsPlaying then check() end
-    end)
+    hookedKillers[killer] = nil
 end
+
+local NAME_ATTRS = {"AbilityName", "LastAbility", "CurrentAbility", "LastAbilityName", "AbilityUsed", "Ability", "CurrentAttack"}
+local NAME_ATTR_SET = {}
+for _, a in ipairs(NAME_ATTRS) do NAME_ATTR_SET[a] = true end
+
+local function getAbilityName(killer)
+    for _, attr in ipairs(NAME_ATTRS) do
+        local v = killer:GetAttribute(attr)
+        if type(v) == "string" and v ~= "" then return v end
+    end
+    local v = killer:GetAttribute("AbilityLastUsed")
+    if type(v) == "string" and v ~= "" then return v end
+    return nil
+end
+
 local function hookKillerFiltered(killer)
-    if not killer or blockHookedKillers[killer] or not killer:IsA("Model") then return end
-    if killer == LP.Character then return end
-    blockHookedKillers[killer] = true
+    if not killer or not killer:IsA("Model") then return end
+    if killer == LP.Character or hookedKillers[killer] then return end
 
-    hookHumanoid(killer:FindFirstChildOfClass("Humanoid"), killer)
-    killer.ChildAdded:Connect(function(c)
-        if c:IsA("Humanoid") then hookHumanoid(c, killer) end
-    end)
-    for _, d in ipairs(killer:GetDescendants()) do
-        if d:IsA("Sound") then hookSound(d, killer) end
-    end
-    killer.DescendantAdded:Connect(function(d)
-        if d:IsA("Sound") then hookSound(d, killer) end
-    end)
+    local conns = {}
+    hookedKillers[killer] = conns
+    local seen = {}
+    local function track(c) conns[#conns + 1] = c end
+    local function trigger() createBlockBox(killer) end
 
-    local lastAbility = killer:GetAttribute("AbilityLastUsed") or 0
-    local function onAbilityChange()
+    local function onTrack(t)
         if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
-        local cur = killer:GetAttribute("AbilityLastUsed") or 0
-        if cur ~= lastAbility then lastAbility = cur end
-        local name = killer:GetAttribute("AbilityName") or killer:GetAttribute("LastAbility")
-            or killer:GetAttribute("CurrentAbility")
-        if type(name) == "string" and nameMatchesBlock(name) then tryTrigger(killer) end
+        local anim = t.Animation
+        local id = idKey(anim and anim.AnimationId)
+        local byId = id and BLOCK_ANIM_IDS[id]
+        local byName = nameMatchesBlock(t.Name) or (anim and nameMatchesBlock(anim.Name))
+        if byName and id then BLOCK_ANIM_IDS[id] = true end -- learn the ID
+        if byId or byName then trigger() end
     end
-    killer:GetAttributeChangedSignal("AbilityLastUsed"):Connect(onAbilityChange)
-    for _, attr in ipairs({"AbilityName","LastAbility","CurrentAbility","LastAbilityName"}) do
-        pcall(function() killer:GetAttributeChangedSignal(attr):Connect(onAbilityChange) end)
+    local function onSound(s)
+        if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
+        local sid = idKey(s.SoundId)
+        local byId = sid and BLOCK_SOUND_IDS[sid]
+        local byName = nameMatchesBlock(s.Name)
+        if byName and sid then BLOCK_SOUND_IDS[sid] = true end
+        if byId or byName then trigger() end
     end
+
+    local function hookInstance(d)
+        if seen[d] then return end
+        if d:IsA("Animator") then -- anywhere under the killer, not only directly in the Humanoid
+            seen[d] = true
+            track(d.AnimationPlayed:Connect(function(t) pcall(onTrack, t) end))
+            for _, t in ipairs(d:GetPlayingAnimationTracks()) do pcall(onTrack, t) end
+        elseif d:IsA("Sound") then
+            seen[d] = true
+            track(d.Played:Connect(function() pcall(onSound, d) end))
+            track(d:GetPropertyChangedSignal("Playing"):Connect(function()
+                if d.Playing then pcall(onSound, d) end
+            end))
+            if d.IsPlaying then task.defer(function() pcall(onSound, d) end) end
+        end
+    end
+    for _, d in ipairs(killer:GetDescendants()) do hookInstance(d) end
+    track(killer.DescendantAdded:Connect(hookInstance))
+
+    -- ability attributes: react to the attribute that actually changed
+    local lastAbility = killer:GetAttribute("AbilityLastUsed")
+    local nameChangedAt = 0
+    track(killer.AttributeChanged:Connect(function(attr)
+        pcall(function()
+            if not _G.AutoBlockEnabled or IsPlayerKiller() then return end
+            if attr == "AbilityLastUsed" then
+                local cur = killer:GetAttribute(attr)
+                if cur == nil or cur == lastAbility then return end
+                lastAbility = cur
+                task.defer(function()
+                    if os.clock() - nameChangedAt < 0.25 then return end
+                    if nameMatchesBlock(getAbilityName(killer)) then trigger() end
+                end)
+            elseif NAME_ATTR_SET[attr] then
+                local v = killer:GetAttribute(attr)
+                if type(v) == "string" and v ~= "" then
+                    nameChangedAt = os.clock()
+                    if nameMatchesBlock(v) then trigger() end
+                end
+            end
+        end)
+    end))
+
+    track(killer.Destroying:Connect(function() disconnectKiller(killer) end))
+    track(killer.AncestryChanged:Connect(function(_, parent)
+        if not parent then disconnectKiller(killer) end
+    end))
 end
 
 task.spawn(function()
+    local lastFolder, addedConn
     while not _ShuttingDown do
-        task.wait(0.5)
-        if _G.AutoBlockEnabled and not IsPlayerKiller() then
+        task.wait(0.25)
+        -- runs ALWAYS (not only while the toggle is on) so it is already hooked when you switch it on
+        if not IsPlayerKiller() then
             local pf = Workspace:FindFirstChild("Players")
             local kf = pf and pf:FindFirstChild("Killers")
+            if kf ~= lastFolder then -- the folder itself can be rebuilt between rounds
+                if addedConn then addedConn:Disconnect(); addedConn = nil end
+                lastFolder = kf
+                if kf then
+                    addedConn = kf.ChildAdded:Connect(function(k) pcall(hookKillerFiltered, k) end)
+                end
+            end
             if kf then
                 for _, k in ipairs(kf:GetChildren()) do
-                    if k:IsA("Model") and k ~= LP.Character then hookKillerFiltered(k) end
+                    if k:IsA("Model") and k ~= LP.Character then pcall(hookKillerFiltered, k) end
                 end
             end
         end
     end
+    if addedConn then addedConn:Disconnect() end
 end)
 
 -- ═══════════════════════════════════════════════════════════════
--- FEATURE : HDT (auto-dash away when incoming anim plays on player)
+-- FEATURE : HDT (dash toward the killer when you block)
+-- Triggers on your block animation AND the moment Auto Block fires, so it no longer depends on
+-- guessing the right animation IDs. Moves with velocity + Move so a WalkSpeed reset can't stop it.
 -- ═══════════════════════════════════════════════════════════════
-local HDT = { enabled=false, speed=40, delay=0.05, duration=0.6, debounce=false, lastDamage=0 }
-local HDT_ANIMS = {
-    ["72722244508749"]=true, ["96959123077498"]=true, ["95802026624883"]=true,
-    ["140671644163156"]=true, ["100926346851492"]=true,
-}
-local HDT_WC, HDT_CH, HDT_RT, HDT_CA = nil, nil, nil, nil
+local HDT = { enabled=false, speed=40, delay=0.05, duration=0.6, maxDist=100, debounce=false, lastDamage=0 }
 local HDT_BIND = "HDT_MoveBind"
+local HDT_ANIMS = {}
+for _, id in ipairs({
+    "72722244508749", "96959123077498", "99625520747974", "72182155407310",
+    "95802026624883", "87547792346658", "88557287105521", "82605295530067",
+    "115706752305794", "98105697395689", "88287038085804", "100926346851492",
+    "140671644163156", "120748030255574", "82036084568393", "123548100869928",
+    "127040663332045",
+}) do HDT_ANIMS[id] = true end
+local HDT_NAME_PATTERNS = { " block ", " clone " } -- fallback by animation name
+local HDT_WC, HDT_CH, HDT_CA, HDT_HB
+local HDT_origWS, HDT_origAR
+local HDT_watching = false
 
 local function HDT_NearestKiller()
     local kf = workspace:FindFirstChild("Players") and workspace.Players:FindFirstChild("Killers")
@@ -365,7 +465,8 @@ local function HDT_NearestKiller()
     for _, k in ipairs(kf:GetChildren()) do
         if k:IsA("Model") then
             local kr = k:FindFirstChild("HumanoidRootPart")
-            if kr then
+            local kh = k:FindFirstChildOfClass("Humanoid")
+            if kr and (not kh or kh.Health > 0) then
                 local d = (kr.Position - mr.Position).Magnitude
                 if d < bd then best, bd = k, d end
             end
@@ -374,75 +475,113 @@ local function HDT_NearestKiller()
     return best
 end
 
+local function HDT_Unbind()
+    pcall(function() RunService:UnbindFromRenderStep(HDT_BIND) end)
+    if HDT_HB then pcall(function() HDT_HB:Disconnect() end); HDT_HB = nil end
+end
+
+local function HDT_Restore(h)
+    HDT.debounce = false
+    HDT_Unbind()
+    if h and h.Parent then
+        pcall(function()
+            h:Move(Vector3.new(0, 0, 0), false)
+            if HDT_origWS then h.WalkSpeed = HDT_origWS end
+            if HDT_origAR ~= nil then h.AutoRotate = HDT_origAR end
+        end)
+    end
+    HDT_origWS, HDT_origAR = nil, nil
+end
+
 local function HDT_Dash(km)
     if HDT.debounce or not km or not km.Parent then return end
-    local c = LocalPlayer.Character; if not c then return end
-    local hrp = c:FindFirstChild("HumanoidRootPart")
-    local h = c:FindFirstChildOfClass("Humanoid")
-    if not hrp or not h then return end
+    local c = LocalPlayer.Character
+    local hrp = c and c:FindFirstChild("HumanoidRootPart")
+    local h = c and c:FindFirstChildOfClass("Humanoid")
     local kr = km:FindFirstChild("HumanoidRootPart") or km.PrimaryPart
-    if not kr then return end
-    if (kr.Position - hrp.Position).Magnitude < 2.5 then return end
+    if not hrp or not h or not kr then return end
+    local dist = (kr.Position - hrp.Position).Magnitude
+    if dist < 2.5 or dist > HDT.maxDist then return end
 
     HDT.debounce = true
-    local oWS, oAR = h.WalkSpeed, h.AutoRotate
-    h.WalkSpeed = HDT.speed; h.AutoRotate = true
-    local st = tick()
+    -- remember the ORIGINAL speed once (a second dash must never save the boosted speed)
+    if not HDT_origWS then HDT_origWS, HDT_origAR = h.WalkSpeed, h.AutoRotate end
+    h.WalkSpeed = HDT.speed
+    h.AutoRotate = true
+    local st = os.clock()
+    HDT_Unbind()
 
-    pcall(function() RunService:UnbindFromRenderStep(HDT_BIND) end)
-    RunService:BindToRenderStep(HDT_BIND, Enum.RenderPriority.Last.Value + 1, function()
-        if not HDT.debounce then
-            pcall(function() RunService:UnbindFromRenderStep(HDT_BIND) end); return
-        end
-        if not c.Parent or not km.Parent or not h.Parent then HDT.debounce = false; return end
-        local t = km:FindFirstChild("HumanoidRootPart"); if not t then HDT.debounce = false; return end
+    local function push()
+        local t = km:FindFirstChild("HumanoidRootPart")
+        if not t then return false end
         local flat = Vector3.new(t.Position.X - hrp.Position.X, 0, t.Position.Z - hrp.Position.Z)
-        if flat.Magnitude <= 2 then HDT.debounce = false; return end
+        if flat.Magnitude <= 2 then return false end
+        local dir = flat.Unit
         h.WalkSpeed = HDT.speed
-        h:Move(flat.Unit, false)
-        if tick() - st > HDT.duration then HDT.debounce = false end
-    end)
+        h:Move(dir, false)
+        local v = hrp.AssemblyLinearVelocity
+        hrp.AssemblyLinearVelocity = Vector3.new(dir.X * HDT.speed, v.Y, dir.Z * HDT.speed)
+        return true
+    end
 
-    local hb
-    hb = RunService.Heartbeat:Connect(function()
-        if not HDT.debounce then if hb then hb:Disconnect() end; return end
-        if h and h.Parent then h.WalkSpeed = HDT.speed end
+    RunService:BindToRenderStep(HDT_BIND, Enum.RenderPriority.Last.Value + 1, function()
+        if not HDT.debounce then HDT_Unbind(); return end
+        if not c.Parent or not km.Parent or not h.Parent or not hrp.Parent then HDT.debounce = false; return end
+        if not push() then HDT.debounce = false; return end
+        if os.clock() - st > HDT.duration then HDT.debounce = false end
     end)
-    task.delay(HDT.duration + 0.2, function() if HDT.debounce then HDT.debounce = false end end)
+    HDT_HB = RunService.Heartbeat:Connect(function()
+        if HDT.debounce and hrp.Parent and h.Parent and km.Parent then push() end
+    end)
     task.spawn(function()
-        while HDT.debounce do task.wait() end
-        pcall(function() RunService:UnbindFromRenderStep(HDT_BIND) end)
-        if hb and hb.Connected then hb:Disconnect() end
-        if h and h.Parent then
-            pcall(function()
-                h:Move(Vector3.new(0,0,0), false)
-                h.WalkSpeed = oWS; h.AutoRotate = oAR
-            end)
-        end
+        local deadline = os.clock() + HDT.duration + 0.3
+        while HDT.debounce and os.clock() < deadline do task.wait() end
+        HDT_Restore(h)
     end)
+end
+
+-- single entry point: called by block animations AND by Auto Block when it fires
+HDT_Trigger = function()
+    if not HDT.enabled or HDT.debounce or IsPlayerKiller() then return end
+    if tick() - HDT.lastDamage < 0.2 then return end
+    local k = HDT_NearestKiller()
+    if not k then return end
+    task.delay(HDT.delay, function()
+        if HDT.enabled and not HDT.debounce then pcall(HDT_Dash, k) end
+    end)
+end
+
+local function HDT_MatchesTrack(track)
+    local anim = track.Animation
+    local id = anim and tostring(anim.AnimationId):match("%d+")
+    if id and HDT_ANIMS[id] then return true end
+    for _, nm in ipairs({ track.Name, anim and anim.Name or "" }) do
+        if type(nm) == "string" and nm ~= "" then
+            local l = " " .. normalizeName(nm) .. " "
+            for _, pat in ipairs(HDT_NAME_PATTERNS) do
+                if string.find(l, pat, 1, true) then return true end
+            end
+        end
+    end
+    return false
 end
 
 local function HDT_OnAnim(track)
-    if not HDT.enabled or HDT.debounce or tick() - HDT.lastDamage < 0.2 then return end
-    local id
-    pcall(function() id = tostring(track.Animation and track.Animation.AnimationId or ""):match("%d+") end)
-    if not id or not HDT_ANIMS[id] then return end
-    local k = HDT_NearestKiller(); if not k then return end
-    if HDT.delay > 0 then
-        task.delay(HDT.delay, function()
-            if HDT.enabled and not HDT.debounce then HDT_Dash(k) end
-        end)
-    else HDT_Dash(k) end
+    if not HDT.enabled or HDT.debounce then return end
+    if HDT_MatchesTrack(track) then HDT_Trigger() end
 end
 
+-- the Animator can sit anywhere under the character, so search recursively
 local function HDT_TryAttach()
-    local c = LocalPlayer.Character; if not c then return end
-    local h = c:FindFirstChildOfClass("Humanoid"); if not h then return end
-    local an = h:FindFirstChildOfClass("Animator"); if not an then return end
-    if HDT_CA == an and HDT_WC and HDT_WC.Connected then return end
+    local c = LocalPlayer.Character
+    if not c then return false end
+    local an = c:FindFirstChildWhichIsA("Animator", true)
+    if not an then return false end
+    if HDT_CA == an and HDT_WC and HDT_WC.Connected then return true end
     if HDT_WC then pcall(function() HDT_WC:Disconnect() end); HDT_WC = nil end
     HDT_CA = an
     HDT_WC = an.AnimationPlayed:Connect(function(track) pcall(HDT_OnAnim, track) end)
+    return true
 end
 
 local function HDT_StartWatcher()
@@ -454,13 +593,14 @@ local function HDT_StartWatcher()
             task.wait(1);   if HDT.enabled then HDT_TryAttach() end
         end)
     end
-    if not HDT_RT then
-        HDT_RT = task.spawn(function()
-            while HDT.enabled do
+    if not HDT_watching then
+        HDT_watching = true
+        task.spawn(function()
+            while HDT.enabled and not _ShuttingDown do
                 if not HDT_WC or not HDT_WC.Connected then HDT_TryAttach() end
                 task.wait(0.5)
             end
-            HDT_RT = nil
+            HDT_watching = false
         end)
     end
 end
@@ -469,28 +609,24 @@ local function HDT_StopWatcher()
     HDT.enabled = false
     if HDT_WC then pcall(function() HDT_WC:Disconnect() end); HDT_WC = nil end
     if HDT_CH then pcall(function() HDT_CH:Disconnect() end); HDT_CH = nil end
-    if HDT_RT then pcall(task.cancel, HDT_RT); HDT_RT = nil end
-    HDT_CA = nil; HDT.debounce = false
-    pcall(function() RunService:UnbindFromRenderStep(HDT_BIND) end)
+    HDT_CA = nil
+    local c = LocalPlayer.Character
+    HDT_Restore(c and c:FindFirstChildOfClass("Humanoid"))
 end
 
-local HDT_DMG_TRACKED = {}
+local HDT_DMG_TRACKED = setmetatable({}, { __mode = "k" })
 local function HDT_TrackDMG(c)
     if not c or HDT_DMG_TRACKED[c] then return end
     HDT_DMG_TRACKED[c] = true
-    local h = c:FindFirstChildOfClass("Humanoid")
-    if not h then
-        task.spawn(function()
-            local hh = c:WaitForChild("Humanoid", 5)
-            if hh then
-                local prev = hh.Health
-                hh.HealthChanged:Connect(function(n) if n < prev then HDT.lastDamage = tick() end; prev = n end)
-            end
+    task.spawn(function()
+        local h = c:FindFirstChildOfClass("Humanoid") or c:WaitForChild("Humanoid", 10)
+        if not h then return end
+        local prev = h.Health
+        h.HealthChanged:Connect(function(n)
+            if n < prev then HDT.lastDamage = tick() end
+            prev = n
         end)
-        return
-    end
-    local prev = h.Health
-    h.HealthChanged:Connect(function(n) if n < prev then HDT.lastDamage = tick() end; prev = n end)
+    end)
 end
 if LocalPlayer.Character then HDT_TrackDMG(LocalPlayer.Character) end
 LocalPlayer.CharacterAdded:Connect(function(c) task.wait(0.5); HDT_TrackDMG(c) end)
@@ -501,7 +637,7 @@ LocalPlayer.CharacterAdded:Connect(function(c) task.wait(0.5); HDT_TrackDMG(c) e
 local ESP_CFG = {
     EspGen=false, EspKiller=false, EspSurv=false,
     EspItem=false, EspGear=false, EspCd=false,
-    OutlineOnly=false, NoOutline=false,
+    NoBillboard=false,
     killerColor    = Color3.fromRGB(255, 0, 0),
     survivorColor  = Color3.fromRGB(0, 0, 255),
     generatorColor = Color3.fromRGB(221, 51, 255),
@@ -530,8 +666,7 @@ local function ESP_Make(m, c, tf, root)
         local hl = Instance.new("Highlight")
         hl.Name = "Sys_ESP_HL"; hl.Adornee = m
         hl.FillColor, hl.OutlineColor = c, c
-        hl.FillTransparency    = ESP_CFG.OutlineOnly and 1 or 0.7
-        hl.OutlineTransparency = ESP_CFG.NoOutline  and 1 or 0
+        hl.FillTransparency, hl.OutlineTransparency = 0.7, 0
         hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; hl.Parent = m
         local r = root or m:FindFirstChild("HumanoidRootPart")
             or m:FindFirstChild("ItemRoot") or m:FindFirstChild("Main")
@@ -542,7 +677,7 @@ local function ESP_Make(m, c, tf, root)
             bb = Instance.new("BillboardGui")
             bb.Name = "Sys_ESP_BB"; bb.Adornee = r
             bb.Size = UDim2.new(0, 220, 0, 30); bb.StudsOffset = Vector3.new(0, 3, 0)
-            bb.AlwaysOnTop = true; bb.Parent = r
+            bb.AlwaysOnTop = true; bb.Enabled = not ESP_CFG.NoBillboard; bb.Parent = r
             lbl = Instance.new("TextLabel", bb)
             lbl.Size = UDim2.new(1,0,1,0); lbl.BackgroundTransparency = 1
             lbl.TextColor3 = c; lbl.TextStrokeTransparency = 0
@@ -604,7 +739,7 @@ end
 
 workspace.DescendantAdded:Connect(function(inst)
     if inst:IsA("ProximityPrompt") then
-        if ESP_CFG.EspGear then task.defer(ESP_RegisterGear, inst) end
+        task.defer(ESP_RegisterGear, inst) -- always register, so gear spawned while the toggle was off still shows
     elseif isEspItem(inst) then
         espItemModels[inst] = true
     end
@@ -710,10 +845,9 @@ task.spawn(function()
                 if d then
                     if d.hl then
                         d.hl.FillColor, d.hl.OutlineColor = i.color, i.color
-                        d.hl.FillTransparency    = ESP_CFG.OutlineOnly and 1 or 0.7
-                        d.hl.OutlineTransparency = ESP_CFG.NoOutline  and 1 or 0
                     end
-                    if d.lbl then
+                    if d.bb then d.bb.Enabled = not ESP_CFG.NoBillboard end
+                    if d.lbl and not ESP_CFG.NoBillboard then
                         d.lbl.TextColor3 = i.color
                         pcall(function() d.lbl.Text = i.text() end)
                     end
@@ -733,7 +867,11 @@ local function Stam_GetMod()
     local ok, m = pcall(function() return require(ReplicatedStorage.Systems.Character.Game.Sprinting) end)
     if ok and m then return m end
     ok, m = pcall(function()
-        return require(ReplicatedStorage:WaitForChild("Systems"):WaitForChild("Character"):WaitForChild("Game"):WaitForChild("Sprinting"))
+        local sys = ReplicatedStorage:FindFirstChild("Systems")
+        local ch = sys and sys:FindFirstChild("Character")
+        local gm = ch and ch:FindFirstChild("Game")
+        local sp = gm and gm:FindFirstChild("Sprinting")
+        return sp and require(sp)
     end)
     return ok and m or nil
 end
@@ -908,13 +1046,15 @@ local function GH_Aimbot_FreezeChar(char, freeze)
     elseif GH_Aimbot.OriginalWalkSpeed then
         hum.WalkSpeed = GH_Aimbot.OriginalWalkSpeed
         GH_Aimbot.OriginalWalkSpeed = nil
-    else hum.WalkSpeed = 16 end
+    end
 end
 local function GH_Aimbot_CheckAnimations()
     local char = LocalPlayer.Character; local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not hum or next(GH_Aimbot.ActiveAnimLookup) == nil then return nil, nil end
-    for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
-        if track ~= GH_Aimbot.LastFinishedTrack and track.IsPlaying then
+    local animator = hum:FindFirstChildOfClass("Animator") or char:FindFirstChildWhichIsA("Animator", true)
+    local tracks = animator and animator:GetPlayingAnimationTracks() or hum:GetPlayingAnimationTracks()
+    for _, track in ipairs(tracks) do
+        if track ~= GH_Aimbot.LastFinishedTrack and track.IsPlaying and track.Animation then
             local id = tostring(track.Animation.AnimationId or ""):match("%d+")
             local cn = id and GH_Aimbot.ActiveAnimLookup[id]
             if cn then return cn, track end
@@ -942,7 +1082,7 @@ local function GH_Aimbot_Start()
     GH_Aimbot_ApplySelection()
 
     local _frame, _cachedChar, _cachedTrack, _chancePending = 0, nil, nil, false
-    GH_Aimbot._renderConn = RunService.RenderStepped:Connect(function()
+    local function _aimStep()
         if not GH_Aimbot.Selected or #GH_Aimbot.Selected == 0 then return end
         if GH_Aimbot.LastFinishedTrack and not GH_Aimbot.LastFinishedTrack.IsPlaying then
             GH_Aimbot.LastFinishedTrack = nil
@@ -1018,9 +1158,27 @@ local function GH_Aimbot_Start()
         local aimPos = pos
         local predTime = (Settings.Aimbot_VelocityPrediction or 0) / 100  -- 0..1 second
         if predTime > 0 then
-            local vel = tgtRoot.AssemblyLinearVelocity
+            -- velocity = how far the target moved since last frame (works for teleport-style movement too),
+            -- falling back to its physics velocity when that reads zero
+            local now = os.clock()
+            local pv = GH_Aimbot._pv
+            local vel = Vector3.new(0, 0, 0)
+            if pv and pv.root == tgtRoot and now > pv.t and now - pv.t < 0.25 then
+                local inst = (pos - pv.pos) / (now - pv.t)
+                if inst.Magnitude > 150 then inst = Vector3.new(0, 0, 0) end -- teleport / respawn glitch
+                if inst.Magnitude < 0.5 then
+                    local phys = Vector3.new(0, 0, 0)
+                    pcall(function() phys = tgtRoot.AssemblyLinearVelocity end)
+                    inst = phys
+                end
+                pv.vel = pv.vel:Lerp(inst, 0.6)
+                pv.pos, pv.t = pos, now
+                vel = pv.vel
+            else
+                GH_Aimbot._pv = { root = tgtRoot, pos = pos, t = now, vel = Vector3.new(0, 0, 0) }
+            end
             if vel.Magnitude > 0.5 then
-                aimPos = pos + vel * predTime
+                aimPos = pos + Vector3.new(vel.X, 0, vel.Z) * predTime
             end
         end
 
@@ -1033,15 +1191,27 @@ local function GH_Aimbot_Start()
         if GH_Aimbot.GlobalMode == "Char + Cam Lock" then
             applyLock()
             local cam = Workspace.CurrentCamera
-            if cam then cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, aimPos), 0.75) end
+            if cam then cam.CFrame = CFrame.lookAt(cam.CFrame.Position, aimPos) end -- instant
         else applyLock() end
-    end)
+    end
+    -- bound AFTER the game's camera script, otherwise the camera overwrites cam lock every frame
+    pcall(function() RunService:UnbindFromRenderStep("Platinum_Aimbot") end)
+    RunService:BindToRenderStep("Platinum_Aimbot", Enum.RenderPriority.Last.Value, function() pcall(_aimStep) end)
+    GH_Aimbot._renderConn = { Disconnect = function() pcall(function() RunService:UnbindFromRenderStep("Platinum_Aimbot") end) end }
 end
 local function GH_Aimbot_Stop()
     GH_Aimbot.ActiveLock.IsActive = false
     if GH_Aimbot._renderConn then pcall(function() GH_Aimbot._renderConn:Disconnect() end); GH_Aimbot._renderConn = nil end
     local char = LocalPlayer.Character; local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if hum then pcall(function() hum.AutoRotate = true; hum.WalkSpeed = 16 end) end
+    if hum then
+        pcall(function()
+            hum.AutoRotate = true
+            if GH_Aimbot.OriginalWalkSpeed then
+                hum.WalkSpeed = GH_Aimbot.OriginalWalkSpeed
+                GH_Aimbot.OriginalWalkSpeed = nil
+            end
+        end)
+    end
     GH_Aimbot._built = false
 end
 
@@ -1231,201 +1401,311 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- FEATURE : GENERATOR SOLVER
 -- ═══════════════════════════════════════════════════════════════
-local GS  = { installed=false, generation=0, lockBoard=nil }
+local GS  = { generation = 0, lockBoard = nil, patched = {}, lastScan = 0, watching = false }
 local GSM = {}
-local function gs_safeRequire(p)
-    if not p then return nil end
-    local ok, res = pcall(function() return require(p) end)
-    return ok and res or nil
-end
-local function gs_loadModules()
-    if GSM.flow and GSM.gear and GSM.connect and GSM.lock and GSM.flowBoard and GSM.lockBoard then return true end
-    local systems = ReplicatedStorage:FindFirstChild("Systems")
-    local playerMod = systems and systems:FindFirstChild("Player")
-    local gameMod = playerMod and playerMod:FindFirstChild("Game")
-    local miniFolder = gameMod and gameMod:FindFirstChild("Minigames")
-    local mods = ReplicatedStorage:FindFirstChild("Modules")
-    local miniMods = mods and mods:FindFirstChild("Minigames")
-    if not miniFolder or not miniMods then return false end
-    GSM.flow     = gs_safeRequire(miniFolder:FindFirstChild("FlowClientMinigame")
-                        and miniFolder.FlowClientMinigame:FindFirstChild("FlowInput"))
-    GSM.gear     = gs_safeRequire(miniFolder:FindFirstChild("GearClientMinigame")
-                        and miniFolder.GearClientMinigame:FindFirstChild("GearInput"))
-    GSM.connect  = gs_safeRequire(miniFolder:FindFirstChild("ConnectClientMinigame")
-                        and miniFolder.ConnectClientMinigame:FindFirstChild("ConnectInput"))
-    GSM.lock     = gs_safeRequire(miniFolder:FindFirstChild("LockClientMinigame")
-                        and miniFolder.LockClientMinigame:FindFirstChild("LockInput"))
-    GSM.flowBoard= gs_safeRequire(miniMods:FindFirstChild("FlowBoard"))
-    GSM.lockBoard= gs_safeRequire(miniMods:FindFirstChild("LockBoard"))
-    return GSM.flow and GSM.gear and GSM.connect and GSM.lock and GSM.flowBoard and GSM.lockBoard
-end
-local function gs_stillSolving(object)
-    return Settings.GS_Enabled and object and not object.Ended
-end
-local function gs_waitForSolver(object)
-    while object and not object.Ended and not Settings.GS_Enabled do task.wait(0.05) end
-    if not (object and not object.Ended and Settings.GS_Enabled) then return false end
-    local started = os.clock()
-    while object and not object.Ended and Settings.GS_Enabled
-        and os.clock() - started < Settings.GS_StartDelay do
-        task.wait(0.05)
+local GS_Enable, GS_Disable
+
+do
+    -- Fixes vs the old version:
+    --  * the Lock board hook wrapped LockInput.new instead of LockBoard.new (wrong constructor => lock gens broke)
+    --  * every minigame is hooked on its own (one missing module no longer disables all of them)
+    --  * it keeps retrying in the background if you switch it on before the modules exist
+    --    (before, the toggle stayed ON but nothing was hooked)
+    --  * gears: keeps turning until the minigame ends (it used to stop after 100 turns)
+    --  * the flow solver yields while searching, so it doesn't freeze the game
+    local GS_MODULE_KEYS = {
+        FlowInput = "flow", GearInput = "gear", ConnectInput = "connect", LockInput = "lock",
+        FlowBoard = "flowBoard", LockBoard = "lockBoard",
+    }
+
+    local function gs_safeRequire(p)
+        if not p then return nil end
+        local ok, res = pcall(function() return require(p) end)
+        return ok and res or nil
     end
-    return object and not object.Ended and Settings.GS_Enabled
-end
-local function gs_solveFlowBoard(board, FlowBoardModule)
-    local size, pairMap = board.Size, board.Pairs
-    local occupied, answer = {}, {}
-    local directions = { {-1,0},{1,0},{0,-1},{0,1} }
-    local endpointOwner = {}
-    for color, pair in pairs(pairMap) do endpointOwner[pair[1]], endpointOwner[pair[2]] = color, color end
-    local remaining = {}
-    for color in pairs(pairMap) do table.insert(remaining, color) end
-    local function candidates(color, limit)
-        local pair = pairMap[color]
-        local from, target = pair[1], pair[2]
-        local results, path, seen = {}, {from}, {[from] = true}
-        local function distance(cell)
-            local r, c = FlowBoardModule.ToRowCol(size, cell)
+
+    local function gs_loadModules()
+        local systems = ReplicatedStorage:FindFirstChild("Systems")
+        local playerMod = systems and systems:FindFirstChild("Player")
+        local gameMod = (playerMod and playerMod:FindFirstChild("Game")) or (systems and systems:FindFirstChild("Game"))
+        local miniFolder = gameMod and gameMod:FindFirstChild("Minigames")
+        local mods = ReplicatedStorage:FindFirstChild("Modules")
+        local miniMods = mods and mods:FindFirstChild("Minigames")
+
+        local function clientInput(clientName, inputName)
+            local folder = miniFolder and miniFolder:FindFirstChild(clientName)
+            if not folder then return nil end
+            return folder:FindFirstChild(inputName) or folder:FindFirstChildWhichIsA("ModuleScript")
+        end
+        GSM.flow    = GSM.flow    or gs_safeRequire(clientInput("FlowClientMinigame", "FlowInput"))
+        GSM.gear    = GSM.gear    or gs_safeRequire(clientInput("GearClientMinigame", "GearInput"))
+        GSM.connect = GSM.connect or gs_safeRequire(clientInput("ConnectClientMinigame", "ConnectInput"))
+        GSM.lock    = GSM.lock    or gs_safeRequire(clientInput("LockClientMinigame", "LockInput"))
+        if miniMods then
+            GSM.flowBoard = GSM.flowBoard or gs_safeRequire(miniMods:FindFirstChild("FlowBoard"))
+            GSM.lockBoard = GSM.lockBoard or gs_safeRequire(miniMods:FindFirstChild("LockBoard"))
+        end
+
+        -- slow path: only if something is still missing, at most once every 30s
+        local missing = not (GSM.flow and GSM.gear and GSM.connect and GSM.lock and GSM.flowBoard and GSM.lockBoard)
+        if missing and os.clock() - GS.lastScan > 30 then
+            GS.lastScan = os.clock()
+            pcall(function()
+                for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
+                    if d:IsA("ModuleScript") then
+                        local key = GS_MODULE_KEYS[d.Name]
+                        if key and not GSM[key] then GSM[key] = gs_safeRequire(d) end
+                    end
+                end
+            end)
+        end
+    end
+
+    local function gs_stillSolving(object)
+        return Settings.GS_Enabled and object and not object.Ended
+    end
+    local function gs_waitForSolver(object)
+        while object and not object.Ended and not Settings.GS_Enabled do task.wait(0.05) end
+        if not (object and not object.Ended and Settings.GS_Enabled) then return false end
+        local started = os.clock()
+        while object and not object.Ended and Settings.GS_Enabled
+            and os.clock() - started < (Settings.GS_StartDelay or 0.1) do
+            task.wait(0.05)
+        end
+        return object and not object.Ended and Settings.GS_Enabled
+    end
+    local function gs_finish(object, callbacks)
+        if object and object.__finish then pcall(function() object:__finish() end) end
+        if callbacks and callbacks.OnSolved then pcall(callbacks.OnSolved) end
+    end
+
+    local function gs_solveFlowBoard(board, FlowBoardModule, alive)
+        local size, pairMap = board.Size, board.Pairs
+        local occupied, answer = {}, {}
+        local directions = { {-1,0},{1,0},{0,-1},{0,1} }
+        local endpointOwner = {}
+        for color, pair in pairs(pairMap) do endpointOwner[pair[1]], endpointOwner[pair[2]] = color, color end
+        local remaining = {}
+        for color in pairs(pairMap) do table.insert(remaining, color) end
+
+        local ops, aborted = 0, false
+        local function tick_()
+            ops = ops + 1
+            if ops % 1200 == 0 then
+                task.wait()
+                if alive and not alive() then aborted = true end
+            end
+            return aborted
+        end
+
+        local function candidates(color, limit)
+            local pair = pairMap[color]
+            local from, target = pair[1], pair[2]
+            local results, path, seen = {}, {from}, {[from] = true}
             local tr, tc = FlowBoardModule.ToRowCol(size, target)
-            return math.abs(r - tr) + math.abs(c - tc)
-        end
-        local function walk(cell)
-            if #results >= limit then return end
-            if cell == target then table.insert(results, table.clone(path)); return end
-            local row, col = FlowBoardModule.ToRowCol(size, cell)
-            local nextCells = {}
-            for _, d in ipairs(directions) do
-                local nr, nc = row + d[1], col + d[2]
-                if nr >= 1 and nr <= size and nc >= 1 and nc <= size then
-                    local n = FlowBoardModule.ToIndex(size, nr, nc)
-                    local owner = endpointOwner[n]
-                    if not seen[n] and not occupied[n] and (not owner or (owner == color and n == target)) then
-                        table.insert(nextCells, n)
+            local function distance(cell)
+                local r, c = FlowBoardModule.ToRowCol(size, cell)
+                return math.abs(r - tr) + math.abs(c - tc)
+            end
+            local function walk(cell)
+                if #results >= limit or tick_() then return end
+                if cell == target then table.insert(results, table.clone(path)); return end
+                local row, col = FlowBoardModule.ToRowCol(size, cell)
+                local nextCells = {}
+                for _, d in ipairs(directions) do
+                    local nr, nc = row + d[1], col + d[2]
+                    if nr >= 1 and nr <= size and nc >= 1 and nc <= size then
+                        local n = FlowBoardModule.ToIndex(size, nr, nc)
+                        local owner = endpointOwner[n]
+                        if not seen[n] and not occupied[n] and (not owner or (owner == color and n == target)) then
+                            table.insert(nextCells, n)
+                        end
                     end
                 end
-            end
-            table.sort(nextCells, function(a, b) return distance(a) < distance(b) end)
-            for _, n in ipairs(nextCells) do
-                seen[n] = true; table.insert(path, n); walk(n)
-                path[#path] = nil; seen[n] = nil
-                if #results >= limit then break end
-            end
-        end
-        walk(from)
-        table.sort(results, function(a, b) return #a < #b end)
-        return results
-    end
-    local function search(colors)
-        if #colors == 0 then return true end
-        local bestIndex, bestPaths
-        for i, color in ipairs(colors) do
-            local list = candidates(color, 300)
-            if #list == 0 then return false end
-            if not bestPaths or #list < #bestPaths then bestIndex, bestPaths = i, list end
-        end
-        local color = colors[bestIndex]
-        local nextColors = table.clone(colors)
-        table.remove(nextColors, bestIndex)
-        for _, path in ipairs(bestPaths) do
-            for _, cell in ipairs(path) do occupied[cell] = true end
-            answer[color] = path
-            if search(nextColors) then return true end
-            answer[color] = nil
-            for _, cell in ipairs(path) do occupied[cell] = nil end
-        end
-        return false
-    end
-    return search(remaining) and answer or nil
-end
-local function gs_install()
-    if GS.installed then return true end
-    if not gs_loadModules() then return false end
-    GS.installed = true
-    local oldLockNew = GSM.lock.new
-    GSM.lockBoard.new = function(...)
-        local board = oldLockNew(...); GS.lockBoard = board; return board
-    end
-    local oldFlowNew = GSM.flow.new
-    GSM.flow.new = function(board, renderer, callbacks)
-        local object = oldFlowNew(board, renderer, callbacks)
-        task.spawn(function()
-            if not gs_waitForSolver(object) then return end
-            task.wait(Settings.GS_FlowDelay)
-            local paths = gs_solveFlowBoard(board, GSM.flowBoard)
-            if not paths then return end
-            for color, path in pairs(paths) do
-                if not gs_stillSolving(object) then return end
-                local drawing = board:Begin(path[1])
-                renderer:Render(); task.wait(Settings.GS_FlowDelay)
-                for index = 2, #path do
-                    if not gs_stillSolving(object) then return end
-                    board:Step(drawing, path[index], 0); renderer:Render(); task.wait(Settings.GS_FlowDelay)
+                table.sort(nextCells, function(a, b) return distance(a) < distance(b) end)
+                for _, n in ipairs(nextCells) do
+                    seen[n] = true; table.insert(path, n); walk(n)
+                    path[#path] = nil; seen[n] = nil
+                    if #results >= limit or aborted then break end
                 end
-                board:Release(drawing, true); renderer:Render(); task.wait(Settings.GS_FlowDelay)
             end
-            if gs_stillSolving(object) and board:IsSolved() then
-                object:__finish(); callbacks.OnSolved()
+            walk(from)
+            table.sort(results, function(a, b) return #a < #b end)
+            return results
+        end
+
+        local function search(colors)
+            if #colors == 0 then return true end
+            if aborted then return false end
+            local bestIndex, bestPaths
+            for i, color in ipairs(colors) do
+                local list = candidates(color, 300)
+                if aborted or #list == 0 then return false end
+                if not bestPaths or #list < #bestPaths then bestIndex, bestPaths = i, list end
             end
-        end)
-        return object
+            local color = colors[bestIndex]
+            local nextColors = table.clone(colors)
+            table.remove(nextColors, bestIndex)
+            for _, path in ipairs(bestPaths) do
+                for _, cell in ipairs(path) do occupied[cell] = true end
+                answer[color] = path
+                if search(nextColors) then return true end
+                answer[color] = nil
+                for _, cell in ipairs(path) do occupied[cell] = nil end
+                if aborted then return false end
+            end
+            return false
+        end
+        return search(remaining) and answer or nil
     end
-    local oldConnectNew = GSM.connect.new
-    GSM.connect.new = function(board, renderer, callbacks)
-        local object = oldConnectNew(board, renderer, callbacks)
-        task.spawn(function()
-            if not gs_waitForSolver(object) then return end
-            task.wait(Settings.GS_ConnectDelay)
-            for blob in pairs(board.Blobs) do
-                if not gs_stillSolving(object) then return end
-                if not board:GetLink(blob) then
-                    local mate = board:GetMate(blob)
-                    if mate then
-                        board:Connect(blob, mate); renderer:Render(); task.wait(Settings.GS_ConnectDelay)
+
+    local function gs_setField(mod, key, fn)
+        if type(mod) ~= "table" then return false end
+        local ok = pcall(function() mod[key] = fn end)
+        if not ok then
+            pcall(function() if setreadonly then setreadonly(mod, false) end end)
+            pcall(function() if make_writeable then make_writeable(mod) end end)
+            ok = pcall(function() mod[key] = fn end)
+        end
+        return ok
+    end
+
+    local function gs_install()
+        -- FLOW
+        if not GS.patched.flow and GSM.flow and GSM.flowBoard and GSM.flow.new then
+            local oldFlowNew = GSM.flow.new
+            GS.patched.flow = gs_setField(GSM.flow, "new", function(board, renderer, callbacks)
+                local object = oldFlowNew(board, renderer, callbacks)
+                task.spawn(pcall, function()
+                    if not gs_waitForSolver(object) then return end
+                    task.wait(Settings.GS_FlowDelay)
+                    local paths = gs_solveFlowBoard(board, GSM.flowBoard, function() return gs_stillSolving(object) end)
+                    if not paths then return end
+                    for color, path in pairs(paths) do
+                        if not gs_stillSolving(object) then return end
+                        local drawing = board:Begin(path[1])
+                        renderer:Render(); task.wait(Settings.GS_FlowDelay)
+                        for index = 2, #path do
+                            if not gs_stillSolving(object) then return end
+                            board:Step(drawing, path[index], 0); renderer:Render(); task.wait(Settings.GS_FlowDelay)
+                        end
+                        board:Release(drawing, true); renderer:Render(); task.wait(Settings.GS_FlowDelay)
                     end
+                    if gs_stillSolving(object) and board:IsSolved() then gs_finish(object, callbacks) end
+                end)
+                return object
+            end)
+        end
+
+        -- CONNECT
+        if not GS.patched.connect and GSM.connect and GSM.connect.new then
+            local oldConnectNew = GSM.connect.new
+            GS.patched.connect = gs_setField(GSM.connect, "new", function(board, renderer, callbacks)
+                local object = oldConnectNew(board, renderer, callbacks)
+                task.spawn(pcall, function()
+                    if not gs_waitForSolver(object) then return end
+                    task.wait(Settings.GS_ConnectDelay)
+                    for blob in pairs(board.Blobs) do
+                        if not gs_stillSolving(object) then return end
+                        if not board:GetLink(blob) then
+                            local mate = board:GetMate(blob)
+                            if mate then
+                                board:Connect(blob, mate); renderer:Render(); task.wait(Settings.GS_ConnectDelay)
+                            end
+                        end
+                    end
+                    if gs_stillSolving(object) and board:IsSolved() then gs_finish(object, callbacks) end
+                end)
+                return object
+            end)
+        end
+
+        -- GEAR: turn until the minigame actually ends (was capped at 100 turns)
+        if not GS.patched.gear and GSM.gear and GSM.gear.new then
+            local oldGearNew = GSM.gear.new
+            GS.patched.gear = gs_setField(GSM.gear, "new", function(getCenter, callbacks, enabled)
+                local object = oldGearNew(getCenter, callbacks, enabled)
+                task.spawn(pcall, function()
+                    if not gs_waitForSolver(object) then return end
+                    task.wait(math.max(0.55, Settings.GS_FlowDelay or 0.05))
+                    local deadline = os.clock() + 45
+                    while gs_stillSolving(object) and os.clock() < deadline do
+                        pcall(callbacks.OnTurn, 90)
+                        task.wait(math.max(0.02, Settings.GS_GearDelay or 0.05))
+                    end
+                end)
+                return object
+            end)
+        end
+
+        -- LOCK: capture the live board from LockBoard.new (the old code wrapped the WRONG constructor)
+        if not GS.patched.lock and GSM.lock and GSM.lockBoard and GSM.lock.new and GSM.lockBoard.new then
+            local oldLockBoardNew = GSM.lockBoard.new
+            local oldLockNew = GSM.lock.new
+            local okBoard = gs_setField(GSM.lockBoard, "new", function(...)
+                local board = oldLockBoardNew(...)
+                GS.lockBoard = board
+                return board
+            end)
+            local okLock = okBoard and gs_setField(GSM.lock, "new", function(ui, callbacks)
+                local object = oldLockNew(ui, callbacks)
+                local board = GS.lockBoard
+                task.spawn(pcall, function()
+                    if not gs_waitForSolver(object) then return end
+                    while gs_stillSolving(object) and board and not board:IsBroken() do
+                        local now = workspace:GetServerTimeNow()
+                        if board:IsOnTarget(board:AngleAt(now)) then
+                            callbacks.OnPress()
+                            task.wait(math.max(Settings.GS_LockDelay or 0.05, Settings.GS_FlowDelay or 0.05))
+                        else RunService.Heartbeat:Wait() end
+                    end
+                end)
+                return object
+            end)
+            GS.patched.lock = okLock and true or false
+        end
+    end
+
+    local function gs_allPatched()
+        return GS.patched.flow and GS.patched.gear and GS.patched.connect and GS.patched.lock
+    end
+
+    -- keeps trying in the background until every available minigame is hooked
+    local function gs_startWatcher()
+        if GS.watching then return end
+        GS.watching = true
+        task.spawn(function()
+            local started, reported = os.clock(), false
+            while Settings.GS_Enabled and not gs_allPatched() and not _ShuttingDown do
+                pcall(gs_loadModules)
+                pcall(gs_install)
+                if gs_allPatched() then break end
+                if not reported and os.clock() - started > 10 then
+                    reported = true
+                    local miss = {}
+                    for _, k in ipairs({"flow", "gear", "connect", "lock"}) do
+                        if not GS.patched[k] then miss[#miss + 1] = k end
+                    end
+                    warn("[Generator] not hooked yet: " .. table.concat(miss, ", ") .. " (modules not found - the game may have changed)")
                 end
+                task.wait(1)
             end
-            if gs_stillSolving(object) and board:IsSolved() then
-                object:__finish(); callbacks.OnSolved()
-            end
+            GS.watching = false
         end)
-        return object
     end
-    local oldGearNew = GSM.gear.new
-    GSM.gear.new = function(getCenter, callbacks, enabled)
-        local object = oldGearNew(getCenter, callbacks, enabled)
-        task.spawn(function()
-            if not gs_waitForSolver(object) then return end
-            task.wait(math.max(0.55, Settings.GS_FlowDelay))
-            for _ = 1, 100 do
-                if not gs_stillSolving(object) then return end
-                callbacks.OnTurn(90); task.wait(Settings.GS_GearDelay)
-            end
-        end)
-        return object
+
+    GS_Enable = function()
+        Settings.GS_Enabled = true
+        GS.generation = GS.generation + 1
+        pcall(gs_loadModules)
+        pcall(gs_install)
+        if not gs_allPatched() then gs_startWatcher() end
+        return true
     end
-    local oldLockNew2 = GSM.lock.new
-    GSM.lock.new = function(ui, callbacks)
-        local object = oldLockNew2(ui, callbacks)
-        local board = GS.lockBoard
-        task.spawn(function()
-            if not gs_waitForSolver(object) then return end
-            while gs_stillSolving(object) and board and not board:IsBroken() do
-                local now = workspace:GetServerTimeNow()
-                if board:IsOnTarget(board:AngleAt(now)) then
-                    callbacks.OnPress(); task.wait(math.max(Settings.GS_LockDelay, Settings.GS_FlowDelay))
-                else RunService.Heartbeat:Wait() end
-            end
-        end)
-        return object
+    GS_Disable = function()
+        Settings.GS_Enabled = false
+        GS.generation = GS.generation + 1
     end
-    return true
-end
-local function GS_Enable()
-    if not gs_install() then return false end
-    Settings.GS_Enabled = true; GS.generation += 1; return true
-end
-local function GS_Disable()
-    Settings.GS_Enabled = false; GS.generation += 1
 end
 
 -- ═══════════════════════════════════════════════════════════════
@@ -1779,8 +2059,7 @@ toggle(espTab, "Show Survivors",  ESP_CFG.EspSurv,   function(v) ESP_CFG.EspSurv
 toggle(espTab, "Show Generators", ESP_CFG.EspGen,    function(v) ESP_CFG.EspGen = v end)
 toggle(espTab, "Show Items",      ESP_CFG.EspItem,   function(v) ESP_CFG.EspItem = v end)
 toggle(espTab, "Show Gear",       ESP_CFG.EspGear,   function(v) ESP_CFG.EspGear = v end)
-toggle(espTab, "Outline Only",    ESP_CFG.OutlineOnly,function(v) ESP_CFG.OutlineOnly = v end)
-toggle(espTab, "No Outline",      ESP_CFG.NoOutline, function(v) ESP_CFG.NoOutline = v end)
+toggle(espTab, "Hide Billboards", ESP_CFG.NoBillboard, function(v) ESP_CFG.NoBillboard = v end)
 
 -- ─── STAMINA ────────────────────────────────────────────────────
 toggle(stamTab, "Infinite Stamina", Settings.StamInfinite, function(v)
@@ -1827,6 +2106,10 @@ end)
 slider(hdtSec, "Speed", 10, 100, Settings.HDT_Speed or 40, function(v)
     Settings.HDT_Speed = v
     HDT.speed = v
+end)
+slider(hdtSec, "Max Distance", 10, 150, Settings.HDT_MaxDistance or 100, function(v)
+    Settings.HDT_MaxDistance = v
+    HDT.maxDist = v
 end)
 slider(hdtSec, "Delay", 0, 1, Settings.HDT_Delay or 0.05, function(v)
     Settings.HDT_Delay = v
