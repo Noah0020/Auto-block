@@ -286,7 +286,7 @@ local function toCode(data)
 end
 local function fromCode(code)
 	code = code:gsub("%s", "")
-	if #code == 0 or #code % 2 \~= 0 or code:find("%X") then return nil end
+	if #code == 0 or #code % 2 ~= 0 or code:find("%X") then return nil end
 	local json = code:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end)
 	local ok, data = pcall(HttpService.JSONDecode, HttpService, json)
 	if ok and type(data) == "table" then return data end
@@ -326,7 +326,7 @@ local function addToggle(page, id, text, callback)
 	local on = false
 	paint(slot, "BackgroundColor3", function() return on and T.accent or T.deep end)
 	local function set(v)
-		if type(v) \~= "boolean" or v == on then return end
+		if type(v) ~= "boolean" or v == on then return end
 		on = v
 		run(text, callback, on)
 		anim(knob, 0.2, {Position = UDim2.fromOffset(on and 25 or 3, 3)})
@@ -355,7 +355,7 @@ local function addSlider(page, id, text, min, max, default, callback)
 	paint(ring, "Color", key("accent"))
 	local value = default
 	local function set(v, dragging)
-		if type(v) \~= "number" then return end
+		if type(v) ~= "number" then return end
 		value = math.clamp(math.floor(v + 0.5), min, max)
 		local a = (value - min) / (max - min)
 		anim(fill, 0.08, {Size = UDim2.fromScale(a, 1)})
@@ -401,7 +401,7 @@ local function addSelector(page, id, text, options, multi, callback)
 		run(text, callback, get())
 	end
 	local function set(v)
-		if type(v) \~= "table" then return end
+		if type(v) ~= "table" then return end
 		table.clear(selected)
 		for _, o in ipairs(options) do
 			if table.find(v, o) then
@@ -868,7 +868,7 @@ task.spawn(function()
 	while true do
 		task.wait(0.25)
 		local now = IsLocalPlayerKiller()
-		if now \~= KillerState.isKiller then
+		if now ~= KillerState.isKiller then
 			KillerState.isKiller = now
 			if now then
 				NS_StopHitboxLoop()
@@ -982,7 +982,7 @@ local function GH_Aimbot_GetNearestSurvivor(maxDist, mode)
 	if not folder or not myRoot then return nil end
 	local best, bd = nil, (mode == "Lowest HP") and math.huge or maxDist
 	for _, s in ipairs(folder:GetChildren()) do
-		if s \~= char then
+		if s ~= char then
 			local sr = s:FindFirstChild("HumanoidRootPart")
 			local sh = s:FindFirstChildOfClass("Humanoid")
 			if sr and sh and sh.Health > 0 then
@@ -1019,7 +1019,7 @@ local function GH_Aimbot_CheckAnimations()
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not hum or next(GH_Aimbot.ActiveAnimLookup) == nil then return nil, nil end
 	for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
-		if track \~= GH_Aimbot.LastFinishedTrack and track.IsPlaying then
+		if track ~= GH_Aimbot.LastFinishedTrack and track.IsPlaying then
 			local id = tostring(track.Animation.AnimationId or ""):match("%d+")
 			local cn = id and GH_Aimbot.ActiveAnimLookup[id]
 			if cn then return cn, track end
@@ -1331,7 +1331,7 @@ task.spawn(function()
 			if kf and ESP_CFG.EspKiller then
 				pcall(function()
 					for _, m in ipairs(kf:GetChildren()) do
-						if m:IsA("Model") and m \~= ESP_LP.Character then
+						if m:IsA("Model") and m ~= ESP_LP.Character then
 							am[m] = { color = ESP_CFG.killerColor }
 						end
 					end
@@ -1340,7 +1340,7 @@ task.spawn(function()
 			if sf and ESP_CFG.EspSurv then
 				pcall(function()
 					for _, m in ipairs(sf:GetChildren()) do
-						if m:IsA("Model") and m \~= ESP_LP.Character then
+						if m:IsA("Model") and m ~= ESP_LP.Character then
 							am[m] = { color = ESP_CFG.survivorColor }
 						end
 					end
@@ -1402,7 +1402,7 @@ local function Silent_GetNearestKillerModel(maxDist)
 	local kf = pf and pf:FindFirstChild("Killers")
 	if not kf then return nil end
 	for _, m in ipairs(kf:GetChildren()) do
-		if m:IsA("Model") and m \~= LocalPlayer.Character then
+		if m:IsA("Model") and m ~= LocalPlayer.Character then
 			local hrp = m:FindFirstChild("HumanoidRootPart")
 			local hum = m:FindFirstChildOfClass("Humanoid")
 			if hrp and hum and hum.Health > 0 then
@@ -1509,7 +1509,7 @@ local function Silent_install()
 	if typeof(getcallbackvalue) == "function" and typeof(hookfunction) == "function" then
 		ok = pcall(function()
 			local old = getcallbackvalue(rf, "OnClientInvoke")
-			if type(old) \~= "function" then error("no invoke") end
+			if type(old) ~= "function" then error("no invoke") end
 			hookfunction(old, function(...)
 				local name = ({...})[1]
 				if name == "GetCameraCF" and shouldRedirect("cam") then
@@ -1930,7 +1930,7 @@ do
 		return search(remaining) and answer or nil
 	end
 	local function gs_setField(mod, key, fn)
-		if type(mod) \~= "table" then return false end
+		if type(mod) ~= "table" then return false end
 		local ok = pcall(function() mod[key] = fn end)
 		if not ok then
 			pcall(function() if setreadonly then setreadonly(mod, false) end end)
@@ -2185,7 +2185,7 @@ local function Vee_SkateControl(on)
 	if getgc then
 		pcall(function()
 			for _, v in pairs(getgc(true)) do
-				if type(v) == "table" and rawget(v, "Sk8TurnControl") \~= nil then
+				if type(v) == "table" and rawget(v, "Sk8TurnControl") ~= nil then
 					pcall(function() v.Sk8TurnControl = on and 6.5 or 0.65 end)
 				end
 			end
@@ -2335,11 +2335,11 @@ end
 local function Stam_ApplyOnce()
 	local m = Stam_EnsureMod()
 	if not m then return end
-	if Stam.MaxStamina \~= nil then m.MaxStamina = Stam.MaxStamina end
-	if Stam.SprintSpeed \~= nil then m.SprintSpeed = Stam.SprintSpeed end
-	if Stam.StaminaGain \~= nil then m.StaminaGain = Stam.StaminaGain end
-	if Stam.StaminaDrain \~= nil then m.StaminaDrain = Stam.StaminaDrain end
-	if Stam.StaminaRegenDelay \~= nil then m.StaminaRegenDelay = Stam.StaminaRegenDelay end
+	if Stam.MaxStamina ~= nil then m.MaxStamina = Stam.MaxStamina end
+	if Stam.SprintSpeed ~= nil then m.SprintSpeed = Stam.SprintSpeed end
+	if Stam.StaminaGain ~= nil then m.StaminaGain = Stam.StaminaGain end
+	if Stam.StaminaDrain ~= nil then m.StaminaDrain = Stam.StaminaDrain end
+	if Stam.StaminaRegenDelay ~= nil then m.StaminaRegenDelay = Stam.StaminaRegenDelay end
 	if Stam.MaxStamina and m.Stamina and m.Stamina > Stam.MaxStamina then m.Stamina = Stam.MaxStamina end
 end
 local function Stam_StartLoop()
@@ -2351,14 +2351,14 @@ local function Stam_StartLoop()
 			local m = Stam.mod
 			if m then
 				pcall(function()
-					if Stam.MaxStamina \~= nil then m.MaxStamina = Stam.MaxStamina end
-					if Stam.SprintSpeed \~= nil then m.SprintSpeed = Stam.SprintSpeed end
-					if Stam.StaminaGain \~= nil then m.StaminaGain = Stam.StaminaGain end
-					if Stam.StaminaDrain \~= nil then m.StaminaDrain = Stam.StaminaDrain end
-					if Stam.StaminaRegenDelay \~= nil then m.StaminaRegenDelay = Stam.StaminaRegenDelay end
+					if Stam.MaxStamina ~= nil then m.MaxStamina = Stam.MaxStamina end
+					if Stam.SprintSpeed ~= nil then m.SprintSpeed = Stam.SprintSpeed end
+					if Stam.StaminaGain ~= nil then m.StaminaGain = Stam.StaminaGain end
+					if Stam.StaminaDrain ~= nil then m.StaminaDrain = Stam.StaminaDrain end
+					if Stam.StaminaRegenDelay ~= nil then m.StaminaRegenDelay = Stam.StaminaRegenDelay end
 					if Stam.Infinite then
 						m.Stamina = m.MaxStamina or 1000
-						if m.StaminaDrain \~= nil then m.StaminaDrain = 0 end
+						if m.StaminaDrain ~= nil then m.StaminaDrain = 0 end
 					end
 				end)
 			end
@@ -2373,12 +2373,12 @@ local function Stam_Restore()
 	if Stam.mod and Stam.saved then
 		pcall(function()
 			local m, s = Stam.mod, Stam.saved
-			if s.MaxStamina \~= nil then m.MaxStamina = s.MaxStamina end
-			if s.SprintSpeed \~= nil then m.SprintSpeed = s.SprintSpeed end
-			if s.StaminaGain \~= nil then m.StaminaGain = s.StaminaGain end
-			if s.StaminaDrain \~= nil then m.StaminaDrain = s.StaminaDrain end
-			if s.StaminaRegenDelay \~= nil then m.StaminaRegenDelay = s.StaminaRegenDelay end
-			if s.Stamina \~= nil then m.Stamina = s.Stamina end
+			if s.MaxStamina ~= nil then m.MaxStamina = s.MaxStamina end
+			if s.SprintSpeed ~= nil then m.SprintSpeed = s.SprintSpeed end
+			if s.StaminaGain ~= nil then m.StaminaGain = s.StaminaGain end
+			if s.StaminaDrain ~= nil then m.StaminaDrain = s.StaminaDrain end
+			if s.StaminaRegenDelay ~= nil then m.StaminaRegenDelay = s.StaminaRegenDelay end
+			if s.Stamina ~= nil then m.Stamina = s.Stamina end
 		end)
 	end
 	Stam.MaxStamina, Stam.SprintSpeed, Stam.StaminaGain = nil, nil, nil
@@ -2393,9 +2393,9 @@ local function Stam_SetInfinite(v)
 		Stam_StopLoop()
 		if Stam.mod and Stam.saved then
 			local m, s = Stam.mod, Stam.saved
-			if Stam.StaminaDrain \~= nil then
+			if Stam.StaminaDrain ~= nil then
 				m.StaminaDrain = Stam.StaminaDrain
-			elseif s.StaminaDrain \~= nil then
+			elseif s.StaminaDrain ~= nil then
 				m.StaminaDrain = s.StaminaDrain
 			end
 		end
@@ -2413,11 +2413,11 @@ local STAM_DEFAULT = { MaxStamina = 100, SprintSpeed = 26, StaminaGain = 20, Sta
 do
 	local m = Stam_GetMod()
 	if m then
-		if m.MaxStamina \~= nil then STAM_DEFAULT.MaxStamina = m.MaxStamina end
-		if m.SprintSpeed \~= nil then STAM_DEFAULT.SprintSpeed = m.SprintSpeed end
-		if m.StaminaGain \~= nil then STAM_DEFAULT.StaminaGain = m.StaminaGain end
-		if m.StaminaDrain \~= nil then STAM_DEFAULT.StaminaDrain = m.StaminaDrain end
-		if m.StaminaRegenDelay \~= nil then STAM_DEFAULT.StaminaRegenDelay = m.StaminaRegenDelay end
+		if m.MaxStamina ~= nil then STAM_DEFAULT.MaxStamina = m.MaxStamina end
+		if m.SprintSpeed ~= nil then STAM_DEFAULT.SprintSpeed = m.SprintSpeed end
+		if m.StaminaGain ~= nil then STAM_DEFAULT.StaminaGain = m.StaminaGain end
+		if m.StaminaDrain ~= nil then STAM_DEFAULT.StaminaDrain = m.StaminaDrain end
+		if m.StaminaRegenDelay ~= nil then STAM_DEFAULT.StaminaRegenDelay = m.StaminaRegenDelay end
 		Stam.mod = m
 		Stam.saved = {
 			MaxStamina = m.MaxStamina, SprintSpeed = m.SprintSpeed,
@@ -2872,7 +2872,7 @@ end
 local function filter()
 	local query = search.Text:lower()
 	for _, tab in ipairs(tabs) do
-		if tab.page \~= console then
+		if tab.page ~= console then
 			for _, item in ipairs(tab.page:GetChildren()) do
 				if item:IsA("GuiObject") then item.Visible = query == "" or matches(item, query) end
 			end
@@ -2885,7 +2885,7 @@ showTab(tabs[1])
 openUI()
 
 UserInputService.InputBegan:Connect(function(input, processed)
-	if processed or busy or input.KeyCode \~= Enum.KeyCode.RightShift then return end
+	if processed or busy or input.KeyCode ~= Enum.KeyCode.RightShift then return end
 	if panel.Visible then closeUI() else openUI() end
 end)
 
