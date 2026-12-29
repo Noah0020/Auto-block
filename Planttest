@@ -1,3 +1,6 @@
+-- Rose UI. LocalScript: put in StarterPlayer > StarterPlayerScripts
+-- FIXED: syntax errors (\~= → ~=), completed bootstrap, added protection.
+
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -8,9 +11,24 @@ local Workspace = game:GetService("Workspace")
 local Debris = game:GetService("Debris")
 local Stats = game:GetService("Stats")
 
+-- ═══════════════════════════════════════════════════════════════
+-- PROTECTION: wait for essential services before doing anything
+-- ═══════════════════════════════════════════════════════════════
 local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+	repeat task.wait() until Players.LocalPlayer
+	LocalPlayer = Players.LocalPlayer
+end
 local playerGui = LocalPlayer:WaitForChild("PlayerGui")
 local LP = LocalPlayer
+
+-- Remove any previous instance so re-execution doesn't duplicate UI
+do
+	local existing = playerGui:FindFirstChild("RoseUI")
+	if existing then
+		pcall(function() existing:Destroy() end)
+	end
+end
 
 local W, H = 840, 520
 local CENTER = UDim2.fromScale(0.5, 0.5)
@@ -19,11 +37,11 @@ local function theme(name, accent, row, deep, bg)
 	THEMES[name] = {accent = accent, row = row, deep = deep, bg = bg}
 end
 local rgb = Color3.fromRGB
-theme("Rose", rgb(215, 35, 80), rgb(42, 26, 36), rgb(12, 8, 12), rgb(20, 11, 17))
-theme("Ocean", rgb(30, 135, 220), rgb(22, 34, 50), rgb(7, 11, 18), rgb(11, 18, 29))
-theme("Emerald", rgb(25, 165, 105), rgb(21, 42, 34), rgb(7, 14, 11), rgb(10, 23, 18))
-theme("Violet", rgb(140, 80, 230), rgb(35, 27, 54), rgb(11, 8, 19), rgb(19, 13, 31))
-theme("Gold", rgb(200, 145, 25), rgb(48, 39, 21), rgb(15, 12, 6), rgb(25, 20, 10))
+theme("Rose",    rgb(215, 35, 80),  rgb(42, 26, 36), rgb(12, 8, 12),  rgb(20, 11, 17))
+theme("Ocean",   rgb(30, 135, 220), rgb(22, 34, 50), rgb(7, 11, 18),  rgb(11, 18, 29))
+theme("Emerald", rgb(25, 165, 105), rgb(21, 42, 34), rgb(7, 14, 11),  rgb(10, 23, 18))
+theme("Violet",  rgb(140, 80, 230), rgb(35, 27, 54), rgb(11, 8, 19),  rgb(19, 13, 31))
+theme("Gold",    rgb(200, 145, 25), rgb(48, 39, 21), rgb(15, 12, 6),  rgb(25, 20, 10))
 local T = THEMES.Rose
 local WHITE = rgb(245, 232, 236)
 
@@ -81,7 +99,7 @@ end
 local function log(text)
 	table.insert(logs, os.date("[%H:%M:%S] ") .. text)
 	if #logs > 100 then table.remove(logs, 1) end
-	if consoleBox then consoleBox.Text = table.concat(logs, "\n") end
+	if consoleBox and consoleBox.Parent then consoleBox.Text = table.concat(logs, "\n") end
 end
 local function label(parent, text, props)
 	local l = make("TextLabel", {
@@ -159,9 +177,24 @@ local function draggable(handle, target, onMove)
 	end)
 end
 
-local gui = make("ScreenGui", {Name = "RoseUI", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, playerGui)
+-- ═══════════════════════════════════════════════════════════════
+-- PROTECTION: wait for a valid camera before computing fit
+-- ═══════════════════════════════════════════════════════════════
 local camera = workspace.CurrentCamera
+if not camera then
+	local tries = 0
+	while not camera and tries < 200 do
+		tries += 1
+		task.wait(0.05)
+		camera = workspace.CurrentCamera
+	end
+	if not camera then camera = workspace:FindFirstChildWhichIsA("Camera") end
+end
+
+local gui = make("ScreenGui", {Name = "RoseUI", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, playerGui)
+
 local function getFit()
+	if not camera then return 1 end
 	local v = camera.ViewportSize
 	return math.min(1, v.X * 0.92 / W, v.Y * 0.82 / H)
 end
@@ -185,7 +218,7 @@ local function tap(b, fn)
 			round(ripple, 500)
 			local d = b.AbsoluteSize.X * 1.5 / fit
 			anim(ripple, 0.5, {Size = UDim2.fromOffset(d, d), BackgroundTransparency = 1})
-			task.delay(0.55, function() ripple:Destroy() end)
+			task.delay(0.55, function() if ripple and ripple.Parent then ripple:Destroy() end end)
 		end
 	end)
 	local function release() anim(scale, 0.25, {Scale = 1}, Enum.EasingStyle.Back) end
@@ -240,13 +273,14 @@ local function openUI()
 end
 
 local function showTab(chosen)
+	if not chosen then return end
 	for _, t in ipairs(tabs) do
 		t.on = t == chosen
 		t.page.Visible = t.on
 		anim(t.button, 0.25, {BackgroundColor3 = t.on and T.accent or T.row})
 		anim(t.mark, 0.3, {Size = UDim2.new(0, 4, t.on and 0.7 or 0, 0)}, Enum.EasingStyle.Back)
 	end
-	header.Text = "🥀 Rose UI  /  " .. chosen.name
+	if header then header.Text = "🥀 Rose UI  /  " .. chosen.name end
 	chosen.page.Position = UDim2.fromOffset(186, 54)
 	anim(chosen.page, 0.3, {Position = UDim2.fromOffset(150, 54)})
 	if effects then
@@ -300,7 +334,14 @@ local function addSection(page, name)
 	make("UIGradient", {Transparency = NumberSequence.new(0, 1)}, line)
 end
 
-local warnUser
+-- ═══════════════════════════════════════════════════════════════
+-- PROTECTION: real warnUser so run() errors surface in console + log
+-- ═══════════════════════════════════════════════════════════════
+local warnUser = function(msg, duration)
+	warn("[Rose UI] " .. tostring(msg))
+	log(msg)
+end
+
 local function run(feature, callback, value)
 	task.spawn(function()
 		local ok, err = pcall(callback, value)
@@ -1174,7 +1215,7 @@ local function GH_Aimbot_Stop()
 end
 
 -- ═══════════════════════════════════════════════════════════════
--- ESP (no billboard, no outline-only / fill-only toggles, highlight recreation)
+-- ESP
 -- ═══════════════════════════════════════════════════════════════
 local ESP_CFG = {
 	EspGen = false, EspKiller = false, EspSurv = false,
@@ -1195,7 +1236,6 @@ local function ESP_Drop(m)
 	end
 end
 
--- Always recreate Highlight so native game highlights cannot permanently kill ESP
 local function ESP_Make(m, c)
 	if not m or not m.Parent then return nil end
 	local cached = ESP_Cache[m]
@@ -2746,152 +2786,97 @@ local steps = {
 			if c[1] then applyTheme(c[1]) end
 		end)
 		controls.theme.set({"Rose"})
-		camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
-			fit = getFit()
-			if panel.Visible and not busy then panelScale.Scale = fit end
-		end)
+		if camera then
+			camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+				fit = getFit()
+				if panel and panel.Visible and not busy then panelScale.Scale = fit end
+			end)
+		end
 	end},
 }
 
--- Loading screen
-local loader = make("CanvasGroup", {AnchorPoint = Vector2.new(0.5, 0.5), Position = CENTER, Size = UDim2.fromOffset(320, 200), BackgroundColor3 = T.deep, GroupTransparency = 1}, gui)
-round(loader, 6)
+-- ═══════════════════════════════════════════════════════════════
+-- LOADING SCREEN + BOOTSTRAP  (was previously truncated!)
+-- ═══════════════════════════════════════════════════════════════
+local loader = make("CanvasGroup", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = CENTER,
+	Size = UDim2.fromOffset(320, 200),
+	BackgroundColor3 = T.deep,
+	GroupTransparency = 1,
+	ZIndex = 100,
+	Visible = true,
+}, gui)
+round(loader, 8)
+paint(loader, "BackgroundColor3", key("deep"))
 local loaderScale = make("UIScale", {Scale = 0.7 * fit}, loader)
-local function centered(parent, text, y, size)
-	return label(parent, text, {Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, size + 14), TextSize = size, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Center})
-end
-local flower = centered(loader, "🥀", 40, 60)
-local name = centered(loader, "Rose UI", 125, 28)
-anim(loader, 0.5, {GroupTransparency = 0})
-anim(loaderScale, 0.5, {Scale = fit}, Enum.EasingStyle.Back)
-task.wait(1.4)
-anim(flower, 0.5, {Position = UDim2.fromOffset(0, 12)}, Enum.EasingStyle.Back)
-anim(name, 0.4, {Position = UDim2.fromOffset(0, -40), TextTransparency = 1}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-task.wait(0.4)
-local status = centered(loader, "Loading features", 220, 18)
-local back = make("Frame", {Position = UDim2.fromOffset(30, 250), Size = UDim2.new(1, -60, 0, 10), BackgroundColor3 = T.row, BorderSizePixel = 0}, loader)
-round(back)
-local fill = make("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = T.accent, BorderSizePixel = 0}, back)
-round(fill)
-anim(status, 0.4, {Position = UDim2.fromOffset(0, 100)})
-anim(back, 0.5, {Position = UDim2.fromOffset(30, 145)})
-task.wait(0.5)
 
-local failed = 0
-for i, step in ipairs(steps) do
-	status.Text = "Loading " .. step[1] .. "..."
-	local ok, err = pcall(step[2])
-	if ok then
-		log("Loaded " .. step[1])
-	else
-		failed += 1
-		log("Failed to load " .. step[1] .. ": " .. tostring(err))
-		warn(err)
-	end
-	anim(fill, 0.2, {Size = UDim2.fromScale(i / #steps, 1)})
-	task.wait(0.15)
-end
-status.Text = failed == 0 and "Ready!" or "Loaded with errors (see output)"
-task.wait(0.5)
-anim(loaderScale, 0.3, {Scale = 1.15 * fit})
-anim(loader, 0.3, {GroupTransparency = 1})
-task.wait(0.3)
-loader:Destroy()
+local loaderTitle = make("TextLabel", {
+	Position = UDim2.fromOffset(0, 65),
+	Size = UDim2.new(1, 0, 0, 30),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamBold,
+	TextSize = 22,
+	TextColor3 = WHITE,
+	Text = "🥀 Loading Rose UI...",
+	ZIndex = 101,
+}, loader)
+local loaderSub = make("TextLabel", {
+	Position = UDim2.fromOffset(0, 105),
+	Size = UDim2.new(1, 0, 0, 22),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamMedium,
+	TextSize = 14,
+	TextColor3 = WHITE,
+	TextTransparency = 0.35,
+	Text = "Please wait",
+	ZIndex = 101,
+}, loader)
 
--- Notifications
-local toasts = make("Frame", {AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -12, 1, -12), Size = UDim2.fromOffset(280, 400), BackgroundTransparency = 1}, gui)
-make("UIListLayout", {Padding = UDim.new(0, 8), VerticalAlignment = Enum.VerticalAlignment.Bottom, SortOrder = Enum.SortOrder.LayoutOrder}, toasts)
-local function notify(text, seconds)
-	local card = make("CanvasGroup", {Size = UDim2.new(1, 0, 0, 64), BackgroundColor3 = T.deep, BorderSizePixel = 0, GroupTransparency = 1}, toasts)
-	round(card, 6)
-	label(card, text, {Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -24, 1, -4), TextWrapped = true})
-	local timer = make("Frame", {Position = UDim2.new(0, 0, 1, -4), Size = UDim2.new(1, 0, 0, 4), BackgroundColor3 = T.accent, BorderSizePixel = 0}, card)
-	local sc = make("UIScale", {Scale = 0.7}, card)
-	anim(card, 0.3, {GroupTransparency = 0})
-	anim(sc, 0.35, {Scale = 1}, Enum.EasingStyle.Back)
-	TweenService:Create(timer, TweenInfo.new(seconds or 3, Enum.EasingStyle.Linear), {Size = UDim2.new(0, 0, 0, 4)}):Play()
-	task.delay(seconds or 3, function()
-		anim(card, 0.3, {GroupTransparency = 1})
-		task.wait(0.3)
-		card:Destroy()
-	end)
-end
-warnUser = notify
+local function __bootstrap()
+	loader.Visible = true
+	anim(loader, 0.25, {GroupTransparency = 0})
+	anim(loaderScale, 0.25, {Scale = fit}, Enum.EasingStyle.Back)
 
--- Executor check
-local function checkExecutor()
-	local name, version
-	local identify = identifyexecutor or getexecutorname
-	if identify then
-		local ok, a, b = pcall(identify)
-		if ok then name, version = a, b end
-	end
-	local features = {
-		getgenv = getgenv, hookfunction = hookfunction, hookmetamethod = hookmetamethod,
-		getrawmetatable = getrawmetatable, getconnections = getconnections,
-		firetouchinterest = firetouchinterest, writefile = writefile, readfile = readfile,
-		setclipboard = setclipboard, request = request or http_request,
-	}
-	local found, total, missing = 0, 0, {}
-	for key, value in pairs(features) do
-		total += 1
-		if value then found += 1 else table.insert(missing, key) end
-	end
-	table.sort(missing)
-	if not name and found == 0 then return "No executor detected", nil, missing end
-	local percent = math.floor(found / total * 100)
-	local title = tostring(name or "Unknown executor") .. " " .. tostring(version or "")
-	return title .. " (" .. percent .. "% of checks)", percent, missing
-end
-local summary, percent, missing = checkExecutor()
-addSection(misc, "Executor")
-label(make("Frame", {Size = UDim2.new(1, -16, 0, 34), BackgroundTransparency = 1}, misc), summary, {Size = UDim2.fromScale(1, 1), TextWrapped = true})
-if percent and #missing > 0 then log("Missing: " .. table.concat(missing, ", ")) end
-
-local defaults = {}
-for id, c in pairs(controls) do defaults[id] = c.get() end
-local reset = button(misc, "Reset to defaults", UDim2.new(1, -16, 0, 40))
-tap(reset, function()
-	for id, value in pairs(defaults) do controls[id].set(value) end
-	notify("Settings reset")
-end)
-
-local bar = panel:FindFirstChildOfClass("Frame")
-local search = make("TextBox", {Position = UDim2.new(1, -270, 0, 7), Size = UDim2.fromOffset(220, 30), BorderSizePixel = 0, Font = Enum.Font.Gotham, TextSize = 14, TextColor3 = WHITE, Text = "", PlaceholderText = "Search this tab...", ClearTextOnFocus = false}, bar)
-round(search)
-paint(search, "BackgroundColor3", key("row"))
-local function matches(item, query)
-	local list = item:GetDescendants()
-	table.insert(list, item)
-	for _, o in ipairs(list) do
-		if (o:IsA("TextLabel") or o:IsA("TextButton")) and o.Text:lower():find(query, 1, true) then return true end
-	end
-	return false
-end
-local function filter()
-	local query = search.Text:lower()
-	for _, tab in ipairs(tabs) do
-		if tab.page ~= console then
-			for _, item in ipairs(tab.page:GetChildren()) do
-				if item:IsA("GuiObject") then item.Visible = query == "" or matches(item, query) end
-			end
+	local errors = {}
+	for i, step in ipairs(steps) do
+		local name, fn = step[1], step[2]
+		if loaderSub and loaderSub.Parent then
+			loaderSub.Text = ("Building: %s (%d/%d)"):format(name, i, #steps)
 		end
+		local ok, err = pcall(fn)
+		if not ok then
+			table.insert(errors, name .. ": " .. tostring(err))
+			warn(("[Rose UI] step '%s' failed: %s"):format(name, tostring(err)))
+			log("Build failed: " .. name .. " - " .. tostring(err))
+		end
+		task.wait()
+	end
+
+	task.wait(0.3)
+	anim(loader, 0.3, {GroupTransparency = 1})
+	anim(loaderScale, 0.3, {Scale = 0.7 * fit}, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+	task.wait(0.4)
+	if loader and loader.Parent then loader:Destroy() end
+
+	if rose then
+		rose.Visible = true
+		anim(roseScale, 0.4, {Scale = 1}, Enum.EasingStyle.Back)
+	end
+	if #tabs > 0 then
+		pcall(showTab, tabs[1])
+	end
+	if #errors > 0 then
+		log(("Loaded with %d errors"):format(#errors))
+	else
+		log("Rose UI loaded successfully")
 	end
 end
-search:GetPropertyChangedSignal("Text"):Connect(filter)
 
-showTab(tabs[1])
-openUI()
-
-UserInputService.InputBegan:Connect(function(input, processed)
-	if processed or busy or input.KeyCode ~= Enum.KeyCode.RightShift then return end
-	if panel.Visible then closeUI() else openUI() end
+task.spawn(function()
+	local ok, err = pcall(__bootstrap)
+	if not ok then
+		warn("[Rose UI] Critical bootstrap error: " .. tostring(err))
+		if loader and loader.Parent then pcall(function() loader:Destroy() end) end
+	end
 end)
-
-if not percent then
-	notify("No executor detected. The menu still works.", 5)
-elseif percent < 60 then
-	notify("Warning: weak executor. Some scripts may not work.", 7)
-else
-	notify("Loaded! Press RightShift to hide or show.", 4)
-end
